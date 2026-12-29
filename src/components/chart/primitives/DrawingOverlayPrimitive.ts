@@ -4,6 +4,7 @@ import type {
   IPrimitivePaneView,
   ISeriesApi,
   ISeriesPrimitive,
+  PrimitiveHoveredItem,
   SeriesAttachedParameter,
   Time,
 } from "lightweight-charts";
@@ -13,7 +14,11 @@ import type {
   ChartSnapshot,
   DrawingToolType,
 } from "../../../types/kami";
-import { computeFibonacciPrices } from "../geometry";
+import {
+  computeFibonacciPrices,
+  findDrawingAtPoint,
+  type DrawingHitResult,
+} from "../geometry";
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -335,6 +340,7 @@ export class DrawingOverlayPrimitive implements ISeriesPrimitive<Time> {
   private requestUpdate: (() => void) | null = null;
   private drawings: ChartDrawing[] = [];
   private selectedId: number | null = null;
+  private hoveredId: number | null = null;
   private draft: DraftDrawing | null = null;
   private snapshotOverlay: SnapshotOverlayMeta | null = null;
   private readonly view: IPrimitivePaneView;
@@ -347,7 +353,7 @@ export class DrawingOverlayPrimitive implements ISeriesPrimitive<Time> {
           this.chart,
           this.series,
           this.drawings,
-          this.selectedId,
+          this.selectedId ?? this.hoveredId,
           this.draft,
           this.snapshotOverlay,
         ),
@@ -369,14 +375,57 @@ export class DrawingOverlayPrimitive implements ISeriesPrimitive<Time> {
   setState(state: {
     drawings?: ChartDrawing[];
     selectedId?: number | null;
+    hoveredId?: number | null;
     draft?: DraftDrawing | null;
     snapshotOverlay?: SnapshotOverlayMeta | null;
   }): void {
     if (state.drawings !== undefined) this.drawings = state.drawings;
     if (state.selectedId !== undefined) this.selectedId = state.selectedId;
+    if (state.hoveredId !== undefined) this.hoveredId = state.hoveredId;
     if (state.draft !== undefined) this.draft = state.draft;
     if (state.snapshotOverlay !== undefined) this.snapshotOverlay = state.snapshotOverlay;
     this.requestUpdate?.();
+  }
+
+  setHoveredId(id: number | null): void {
+    if (this.hoveredId === id) return;
+    this.hoveredId = id;
+    this.requestUpdate?.();
+  }
+
+  private findHit(x: number, y: number, tolerance = 8): DrawingHitResult | null {
+    if (!this.chart || !this.series || this.drawings.length === 0) return null;
+    const paneWidth = this.chart.paneSize(0).width;
+    if (paneWidth <= 0) return null;
+    const timeScale = this.chart.timeScale();
+    const series = this.series;
+    return findDrawingAtPoint(
+      this.drawings,
+      { x, y },
+      {
+        toX: (t: number) => timeScale.timeToCoordinate(t as Time),
+        toY: (p: number) => series.priceToCoordinate(p),
+      },
+      paneWidth,
+      tolerance,
+    );
+  }
+
+  findDrawingAt(x: number, y: number, tolerance = 8): ChartDrawing | null {
+    return this.findHit(x, y, tolerance)?.drawing ?? null;
+  }
+
+  hitTest(x: number, y: number): PrimitiveHoveredItem | null {
+    if (this.draft && this.draft.points.length > 0) return null;
+    const hit = this.findHit(x, y);
+    if (!hit) return null;
+    return {
+      externalId: String(hit.drawing.id),
+      cursorStyle: "pointer",
+      zOrder: "top",
+      distance: hit.distance,
+      hitTestPriority: hit.priority,
+    };
   }
 
   paneViews(): readonly IPrimitivePaneView[] {

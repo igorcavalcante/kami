@@ -46,6 +46,7 @@ import type {
 import {
   formatBrl,
   formatCompactVolume,
+  formatDrawingToolLabel,
   requiredPointsForTool,
   snapPriceToOhlc,
 } from "./geometry";
@@ -99,7 +100,9 @@ export const ChartWorkspace: React.FC = () => {
     refreshPortfolio,
   } = useKamiStore();
 
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick", Time> | null>(null);
   const vpPrimitiveRef = useRef<VolumeProfilePrimitive | null>(null);
@@ -108,6 +111,11 @@ export const ChartWorkspace: React.FC = () => {
   const [payload, setPayload] = useState<ChartPayload | null>(null);
   const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
   const [draftPoints, setDraftPoints] = useState<AnchorPoint[]>([]);
+  const [contextMenu, setContextMenu] = useState<{
+    drawing: ChartDrawing;
+    x: number;
+    y: number;
+  } | null>(null);
   const [showIndMenu, setShowIndMenu] = useState(false);
   const [showDrawList, setShowDrawList] = useState(false);
   const [showSnapModal, setShowSnapModal] = useState(false);
@@ -143,6 +151,7 @@ export const ChartWorkspace: React.FC = () => {
     if (!selectedAssetId) {
       setPayload(null);
       setDrawings([]);
+      setContextMenu(null);
       return;
     }
     let cancelled = false;
@@ -161,6 +170,7 @@ export const ChartWorkspace: React.FC = () => {
         setPayload(p);
         setDrawings(d);
         setDraftPoints([]);
+        setContextMenu(null);
       })
       .catch((err) => {
         if (!cancelled) setErrorMessage(String(err));
@@ -233,6 +243,7 @@ export const ChartWorkspace: React.FC = () => {
     drawPrimitiveRef.current = drawPrimitive;
     drawPrimitive.setState({
       drawings,
+      selectedId: contextMenu?.drawing.id ?? null,
       snapshotOverlay: overlaySnapshot
         ? { snapshot: overlaySnapshot.snapshot, drawings: overlaySnapshot.drawings }
         : null,
@@ -563,6 +574,17 @@ export const ChartWorkspace: React.FC = () => {
       }
 
       const currentTool = toolRef.current;
+      if (
+        draftRef.current.length === 0 &&
+        param.point &&
+        (param.paneIndex === undefined || param.paneIndex === 0)
+      ) {
+        const hovered = drawPrimitive.findDrawingAt(param.point.x, param.point.y);
+        drawPrimitive.setHoveredId(hovered?.id ?? null);
+      } else {
+        drawPrimitive.setHoveredId(null);
+      }
+
       if (currentTool === "CURSOR" || draftRef.current.length === 0 || !param.point || param.time === undefined) {
         return;
       }
@@ -598,15 +620,39 @@ export const ChartWorkspace: React.FC = () => {
     };
   }, [payload, indicatorVis, indicatorParams]);
 
-  // Atualiza desenhos/overlay sem recriar o gráfico inteiro
+  // Atualiza desenhos/overlay/seleção sem recriar o gráfico inteiro
   useEffect(() => {
     drawPrimitiveRef.current?.setState({
       drawings,
+      selectedId: contextMenu?.drawing.id ?? null,
       snapshotOverlay: overlaySnapshot
         ? { snapshot: overlaySnapshot.snapshot, drawings: overlaySnapshot.drawings }
         : null,
     });
-  }, [drawings, overlaySnapshot]);
+  }, [drawings, overlaySnapshot, contextMenu]);
+
+  // Fecha o menu de contexto ao clicar fora, rolar o gráfico ou pressionar Esc
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handlePointerDown = (ev: PointerEvent) => {
+      if (contextMenuRef.current?.contains(ev.target as Node)) return;
+      setContextMenu(null);
+    };
+    const handleWheel = () => setContextMenu(null);
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setContextMenu(null);
+      }
+    };
+    window.addEventListener("pointerdown", handlePointerDown, true);
+    window.addEventListener("wheel", handleWheel, { passive: true, capture: true });
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown, true);
+      window.removeEventListener("wheel", handleWheel, true);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [contextMenu]);
 
   const handleSyncAsset = async () => {
     if (!selectedAssetId) return;
@@ -636,9 +682,64 @@ export const ChartWorkspace: React.FC = () => {
     try {
       await kamiApi.deleteDrawing(id);
       setDrawings((prev) => prev.filter((d) => d.id !== id));
+      setContextMenu((prev) => (prev?.drawing.id === id ? null : prev));
+      drawPrimitiveRef.current?.setHoveredId(null);
+      setSyncMessage("Desenho removido.");
     } catch (err) {
       setErrorMessage(String(err));
     }
+  };
+
+  const handleCanvasContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    const wrapEl = canvasWrapRef.current;
+    const chart = chartRef.current;
+    const drawPrim = drawPrimitiveRef.current;
+    if (!wrapEl || !chart || !drawPrim) return;
+
+    e.preventDefault();
+
+    const paneRow = chart.panes()[0]?.getHTMLElement();
+    const plotCell = (paneRow?.children[1] as HTMLElement | undefined) ?? null;
+    if (!plotCell) {
+      setContextMenu(null);
+      return;
+    }
+
+    const plotRect = plotCell.getBoundingClientRect();
+    const localX = e.clientX - plotRect.left;
+    const localY = e.clientY - plotRect.top;
+
+    if (
+      localX < 0 ||
+      localX > plotRect.width ||
+      localY < 0 ||
+      localY > plotRect.height
+    ) {
+      setContextMenu(null);
+      return;
+    }
+
+    const hit = drawPrim.findDrawingAt(localX, localY);
+    if (!hit) {
+      setContextMenu(null);
+      if (draftPoints.length > 0) {
+        setDraftPoints([]);
+        drawPrim.setState({ draft: null });
+      }
+      return;
+    }
+
+    const wrapRect = wrapEl.getBoundingClientRect();
+    const menuWidth = 220;
+    const menuHeight = 84;
+    const rawX = e.clientX - wrapRect.left;
+    const rawY = e.clientY - wrapRect.top;
+    const x = Math.max(8, Math.min(rawX, wrapRect.width - menuWidth - 8));
+    const y = Math.max(8, Math.min(rawY, wrapRect.height - menuHeight - 8));
+
+    setShowIndMenu(false);
+    setShowDrawList(false);
+    setContextMenu({ drawing: hit, x, y });
   };
 
   const handleSaveSnapshot = async () => {
@@ -773,6 +874,7 @@ export const ChartWorkspace: React.FC = () => {
               onClick={() => {
                 setActiveTool(b.tool);
                 setDraftPoints([]);
+                setContextMenu(null);
               }}
             >
               {b.icon}
@@ -788,7 +890,7 @@ export const ChartWorkspace: React.FC = () => {
           </button>
         </div>
 
-        <div className="chart-canvas-wrap">
+        <div className="chart-canvas-wrap" ref={canvasWrapRef}>
           {!selectedAssetId ? (
             <div className="empty-state">
               <TrendingUp size={36} />
@@ -868,8 +970,49 @@ export const ChartWorkspace: React.FC = () => {
                   </div>
                 )}
               </div>
-              <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
+              <div
+                ref={containerRef}
+                onContextMenu={handleCanvasContextMenu}
+                style={{ width: "100%", height: "100%" }}
+              />
             </>
+          )}
+
+          {contextMenu && (
+            <div
+              ref={contextMenuRef}
+              className="drawing-context-menu"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+              role="menu"
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              <div className="drawing-context-header">
+                <span
+                  className="drawing-context-dot"
+                  style={{ background: contextMenu.drawing.style.color || "#2962ff" }}
+                />
+                <span className="drawing-context-title">
+                  {formatDrawingToolLabel(contextMenu.drawing.tool_type)}
+                </span>
+                {contextMenu.drawing.points[0] && (
+                  <span className="drawing-context-price">
+                    R$ {contextMenu.drawing.points[0].price.toFixed(2)}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="drawing-context-item danger"
+                role="menuitem"
+                onClick={() => handleDeleteDrawing(contextMenu.drawing.id)}
+              >
+                <Trash2 size={14} />
+                <span>Apagar desenho</span>
+              </button>
+            </div>
           )}
 
           {overlaySnapshot && (
@@ -1099,7 +1242,7 @@ export const ChartWorkspace: React.FC = () => {
                 drawings.map((d) => (
                   <div key={d.id} className="ind-row">
                     <span>
-                      <strong>{d.tool_type}</strong>{" "}
+                      <strong>{formatDrawingToolLabel(d.tool_type)}</strong>{" "}
                       <span style={{ color: "var(--text-secondary)" }}>
                         {d.points[0] ? `R$ ${d.points[0].price.toFixed(2)}` : ""}
                       </span>

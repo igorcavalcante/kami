@@ -1,4 +1,4 @@
-.PHONY: run dev build test check install clean
+.PHONY: run dev build bundle test check install clean
 
 .DEFAULT_GOAL := run
 
@@ -8,6 +8,9 @@ dev:
 	npm run tauri dev
 
 build:
+	npm run tauri build -- --no-bundle
+
+bundle:
 	npm run tauri build
 
 test:

@@ -227,7 +227,7 @@ O Kami embute os assets compilados do frontend (`dist/`), o motor C do SQLite (`
 
 ```bash
 # Gera apenas o binário executável único otimizado (sem pacotes .deb/.rpm)
-npm run tauri build -- --no-bundle
+make build
 ```
 
 O executável final estará disponível em:
@@ -238,7 +238,7 @@ src-tauri/target/release/kami
 
 Caso deseje gerar instaladores/pacotes de distribuição da plataforma (`.AppImage`, `.deb`, `.msi`, `.dmg`):
 ```bash
-make build
+make bundle
 ```
 
 ---
