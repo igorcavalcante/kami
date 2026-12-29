@@ -4,11 +4,16 @@ import {
   DRAWING_THEME_COLORS,
   FIB_MULTICOLOR_VALUE,
   computeFibonacciPrices,
+  computeFreeLineEndpointBadgeRects,
+  computeFreeLinePctDiff,
   computeVisibleLogicalRange,
   distanceToSegment,
+  estimateFreeLineBadgeWidth,
   findDrawingAtPoint,
   formatCandleIntervalLabel,
   formatDrawingToolLabel,
+  formatFreeLinePrice,
+  formatPct,
   getContrastTextColor,
   hexToRgba,
   hitTestDrawing,
@@ -207,6 +212,100 @@ describe("chart geometry helpers", () => {
     expect(getContrastTextColor("#ef5350")).toBe("#ffffff");
     expect(getContrastTextColor("#e5e9f0")).toBe("#0f131d");
     expect(getContrastTextColor("#f59e0b")).toBe("#0f131d");
+  });
+
+  it("formats FREE_LINE endpoint prices and computes chronological percentage differences", () => {
+    expect(formatFreeLinePrice(34.5)).toBe("R$ 34,50");
+
+    const upLeftToRight = computeFreeLinePctDiff(
+      { time: 10, price: 20 },
+      { time: 30, price: 25 },
+    );
+    expect(upLeftToRight).toBeCloseTo(25);
+    expect(formatPct(upLeftToRight)).toBe("+25,00%");
+
+    // Desenhada da direita para a esquerda: continua cronológica (t=10 -> t=30)
+    expect(
+      computeFreeLinePctDiff({ time: 30, price: 25 }, { time: 10, price: 20 }),
+    ).toBeCloseTo(25);
+
+    const down = computeFreeLinePctDiff(
+      { time: 30, price: 30 },
+      { time: 10, price: 40 },
+    );
+    expect(down).toBeCloseTo(-25);
+    expect(formatPct(down)).toBe("-25,00%");
+
+    // Mesmo candle respeita a ordem dos cliques
+    expect(
+      computeFreeLinePctDiff({ time: 10, price: 20 }, { time: 10, price: 22 }),
+    ).toBeCloseTo(10);
+
+    expect(
+      computeFreeLinePctDiff({ time: 10, price: 0 }, { time: 20, price: 15 }),
+    ).toBeNull();
+  });
+
+  it("positions FREE_LINE endpoint badges away from the line and hit-tests them", () => {
+    const paneW = 800;
+    const paneH = 400;
+    const w0 = estimateFreeLineBadgeWidth(formatFreeLinePrice(40));
+    const w1 = estimateFreeLineBadgeWidth(formatFreeLinePrice(20));
+
+    // p0=(t10, R$40) -> (100, 100) mais alto; p1=(t30, R$20) -> (300, 200) mais baixo
+    const { first, second } = computeFreeLineEndpointBadgeRects({
+      x0: 100,
+      y0: 100,
+      w0,
+      x1: 300,
+      y1: 200,
+      w1,
+      paneWidth: paneW,
+      paneHeight: paneH,
+    });
+    expect(first.y + first.height).toBeLessThan(100);
+    expect(second).not.toBeNull();
+    expect(second!.y).toBeGreaterThan(200);
+
+    // Linha horizontal curta: legendas não se sobrepõem
+    const short = computeFreeLineEndpointBadgeRects({
+      x0: 200,
+      y0: 150,
+      w0,
+      x1: 215,
+      y1: 150,
+      w1,
+      paneWidth: paneW,
+      paneHeight: paneH,
+    });
+    expect(
+      short.first.y + short.first.height <= short.second!.y ||
+        short.second!.y + short.second!.height <= short.first.y,
+    ).toBe(true);
+
+    // Flip no topo do painel
+    const nearTop = computeFreeLineEndpointBadgeRects({
+      x0: 100,
+      y0: 6,
+      w0,
+      paneWidth: paneW,
+      paneHeight: paneH,
+    });
+    expect(nearTop.first.y).toBeGreaterThan(6);
+
+    const freeLine = makeDrawing(20, "FREE_LINE", [
+      { time: 10, price: 40 },
+      { time: 30, price: 20 },
+    ]);
+    const trendLine = makeDrawing(21, "TRENDLINE", [
+      { time: 10, price: 40 },
+      { time: 30, price: 20 },
+    ]);
+    const probe = { x: first.x + first.width / 2, y: first.y + first.height / 2 };
+    expect(
+      hitTestDrawing(freeLine, probe, linearConverters, paneW, 8, paneH)?.drawing.id,
+    ).toBe(20);
+    expect(hitTestDrawing(trendLine, probe, linearConverters, paneW, 8, paneH)).toBeNull();
   });
 
   it("adapts incompatible candle interval and chart range selections", () => {

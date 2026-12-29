@@ -709,10 +709,17 @@ export const ChartWorkspace: React.FC = () => {
       }
       const rawPrice = candleSeries.coordinateToPrice(param.point.y);
       if (rawPrice === null) return;
+      const hoverTime = Number(param.time);
+      const hoverCandle = payloadRef.current?.candles.find(
+        (c) => c.timestamp === hoverTime,
+      );
+      const previewPrice = magnetRef.current
+        ? snapPriceToOhlc(hoverCandle, rawPrice)
+        : Number(rawPrice.toFixed(4));
       drawPrimitive.setState({
         draft: {
           toolType: currentTool,
-          points: [...draftRef.current, { time: Number(param.time), price: rawPrice }],
+          points: [...draftRef.current, { time: hoverTime, price: previewPrice }],
           color: "#2962ff",
         },
       });
@@ -1073,6 +1080,7 @@ export const ChartWorkspace: React.FC = () => {
               onClick={() => {
                 setActiveTool(b.tool);
                 setDraftPoints([]);
+                drawPrimitiveRef.current?.setState({ draft: null });
                 setContextMenu(null);
               }}
             >

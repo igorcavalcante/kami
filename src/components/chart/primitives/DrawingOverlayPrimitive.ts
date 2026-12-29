@@ -16,10 +16,17 @@ import type {
 } from "../../../types/kami";
 import {
   FIB_MULTICOLOR_VALUE,
+  FREE_LINE_BADGE_HEIGHT,
   computeFibonacciPrices,
+  computeFreeLineEndpointBadgeRects,
+  computeFreeLineMidpointBadgeRect,
+  computeFreeLinePctDiff,
   findDrawingAtPoint,
+  formatFreeLinePrice,
+  formatPct,
   getContrastTextColor,
   hexToRgba,
+  type BadgeRect,
   type DrawingHitResult,
 } from "../geometry";
 
@@ -42,6 +49,7 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
     private readonly series: ISeriesApi<"Candlestick", Time> | null,
     private readonly drawings: ChartDrawing[],
     private readonly selectedId: number | null,
+    private readonly hoveredId: number | null,
     private readonly draft: DraftDrawing | null,
     private readonly snapshotOverlay: SnapshotOverlayMeta | null,
   ) {}
@@ -59,7 +67,12 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const renderDrawing = (
         d: Pick<ChartDrawing, "tool_type" | "points" | "style" | "label" | "visible">,
-        opts: { selected?: boolean; isOverlay?: boolean } = {},
+        opts: {
+          selected?: boolean;
+          hovered?: boolean;
+          isOverlay?: boolean;
+          isDraft?: boolean;
+        } = {},
       ) => {
         if (!d.visible || d.points.length === 0) return;
 
@@ -124,8 +137,7 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             break;
           }
 
-          case "TRENDLINE":
-          case "FREE_LINE": {
+          case "TRENDLINE": {
             if (!p1) break;
             const x0 = toX(p0.time);
             const y0 = toY(p0.price);
@@ -138,6 +150,110 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             ctx.stroke();
             this.drawAnchor(ctx, x0, y0, strokeColor, opts.selected);
             this.drawAnchor(ctx, x1, y1, strokeColor, opts.selected);
+            break;
+          }
+
+          case "FREE_LINE": {
+            const x0 = toX(p0.time);
+            const y0 = toY(p0.price);
+            if (x0 === null || y0 === null) break;
+
+            const endpointFont = "bold 10px JetBrains Mono, ui-monospace, monospace";
+
+            if (!p1) {
+              this.drawAnchor(ctx, x0, y0, strokeColor, true);
+              if (d.style.show_labels !== false) {
+                const label0 = formatFreeLinePrice(p0.price);
+                const w0 = this.measureBadgeWidth(ctx, label0, endpointFont, 12);
+                const { first } = computeFreeLineEndpointBadgeRects({
+                  x0,
+                  y0,
+                  w0,
+                  paneWidth: mediaSize.width,
+                  paneHeight: mediaSize.height,
+                  badgeHeight: FREE_LINE_BADGE_HEIGHT,
+                });
+                this.drawPillBadge(ctx, first, label0, {
+                  bgColor: "rgba(15, 19, 29, 0.92)",
+                  borderColor: strokeColor,
+                  textColor: opts.isOverlay ? "#fde68a" : "#e5e9f0",
+                  font: endpointFont,
+                });
+              }
+              break;
+            }
+
+            const x1 = toX(p1.time);
+            const y1 = toY(p1.price);
+            if (x1 === null || y1 === null) break;
+
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+
+            this.drawAnchor(ctx, x0, y0, strokeColor, opts.selected);
+            this.drawAnchor(ctx, x1, y1, strokeColor, opts.selected);
+
+            if (d.style.show_labels !== false) {
+              const label0 = formatFreeLinePrice(p0.price);
+              const label1 = formatFreeLinePrice(p1.price);
+              const w0 = this.measureBadgeWidth(ctx, label0, endpointFont, 12);
+              const w1 = this.measureBadgeWidth(ctx, label1, endpointFont, 12);
+              const { first, second } = computeFreeLineEndpointBadgeRects({
+                x0,
+                y0,
+                w0,
+                x1,
+                y1,
+                w1,
+                paneWidth: mediaSize.width,
+                paneHeight: mediaSize.height,
+                badgeHeight: FREE_LINE_BADGE_HEIGHT,
+              });
+              const badgeStyle = {
+                bgColor: opts.selected
+                  ? "rgba(22, 27, 39, 0.95)"
+                  : "rgba(15, 19, 29, 0.88)",
+                borderColor: strokeColor,
+                textColor: opts.isOverlay ? "#fde68a" : "#e5e9f0",
+                font: endpointFont,
+              };
+              this.drawPillBadge(ctx, first, label0, badgeStyle);
+              if (second) {
+                this.drawPillBadge(ctx, second, label1, badgeStyle);
+              }
+            }
+
+            if (opts.hovered || opts.isDraft) {
+              const pct = computeFreeLinePctDiff(p0, p1);
+              if (pct !== null) {
+                const pctText = formatPct(pct);
+                const pctFont = "bold 11px JetBrains Mono, ui-monospace, monospace";
+                const pctWidth = this.measureBadgeWidth(ctx, pctText, pctFont, 14);
+                const pctRect = computeFreeLineMidpointBadgeRect({
+                  x0,
+                  y0,
+                  x1,
+                  y1,
+                  width: pctWidth,
+                  paneWidth: mediaSize.width,
+                  paneHeight: mediaSize.height,
+                  height: 19,
+                });
+                const borderColor =
+                  pct > 0 ? "#26a69a" : pct < 0 ? "#ef5350" : "#9099ad";
+                const textColor =
+                  pct > 0 ? "#26a69a" : pct < 0 ? "#ef5350" : "#e5e9f0";
+                this.drawPillBadge(ctx, pctRect, pctText, {
+                  bgColor: "rgba(15, 19, 29, 0.95)",
+                  borderColor,
+                  textColor,
+                  font: pctFont,
+                  lineWidth: 1.25,
+                });
+              }
+            }
             break;
           }
 
@@ -265,9 +381,22 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
         ctx.restore();
       };
 
-      // Desenhos ativos salvos
+      // Desenhos ativos salvos (o desenho em hover é renderizado por último para manter o badge visível)
       for (const d of this.drawings) {
-        renderDrawing(d, { selected: d.id === this.selectedId });
+        if (d.id === this.hoveredId) continue;
+        renderDrawing(d, {
+          selected: d.id === this.selectedId,
+          hovered: false,
+        });
+      }
+      if (this.hoveredId !== null) {
+        const hoveredDrawing = this.drawings.find((d) => d.id === this.hoveredId);
+        if (hoveredDrawing) {
+          renderDrawing(hoveredDrawing, {
+            selected: true,
+            hovered: true,
+          });
+        }
       }
 
       // Sobreposição de Snapshot (estudo salvo para validar se deu certo!)
@@ -317,22 +446,88 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
 
       // Pré-visualização de desenho em andamento
       if (this.draft && this.draft.points.length > 0) {
-        renderDrawing({
-          tool_type: this.draft.toolType,
-          points: this.draft.points,
-          style: {
-            color: this.draft.color,
-            line_width: 2,
-            line_style: "dashed",
-            fill_color: "rgba(41, 98, 255, 0.12)",
-            show_labels: true,
-            show_extensions: false,
+        renderDrawing(
+          {
+            tool_type: this.draft.toolType,
+            points: this.draft.points,
+            style: {
+              color: this.draft.color,
+              line_width: 2,
+              line_style: "dashed",
+              fill_color: "rgba(41, 98, 255, 0.12)",
+              show_labels: true,
+              show_extensions: false,
+            },
+            label: "Rascunho",
+            visible: true,
           },
-          label: "Rascunho",
-          visible: true,
-        });
+          { isDraft: true },
+        );
       }
     });
+  }
+
+  private measureBadgeWidth(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    font: string,
+    paddingX: number,
+  ): number {
+    ctx.save();
+    ctx.font = font;
+    const width = Math.ceil(ctx.measureText(text).width + paddingX);
+    ctx.restore();
+    return width;
+  }
+
+  private drawRoundedRectPath(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+  ): void {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+
+  private drawPillBadge(
+    ctx: CanvasRenderingContext2D,
+    rect: BadgeRect,
+    text: string,
+    style: {
+      bgColor: string;
+      borderColor: string;
+      textColor: string;
+      font: string;
+      lineWidth?: number;
+    },
+  ): void {
+    ctx.save();
+    ctx.setLineDash([]);
+    this.drawRoundedRectPath(ctx, rect.x, rect.y, rect.width, rect.height, 4);
+    ctx.fillStyle = style.bgColor;
+    ctx.fill();
+    ctx.strokeStyle = style.borderColor;
+    ctx.lineWidth = style.lineWidth ?? 1;
+    ctx.stroke();
+    ctx.font = style.font;
+    ctx.fillStyle = style.textColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, rect.x + rect.width / 2, rect.y + rect.height / 2 + 0.5);
+    ctx.restore();
   }
 
   private drawAnchor(
@@ -373,7 +568,8 @@ export class DrawingOverlayPrimitive implements ISeriesPrimitive<Time> {
           this.chart,
           this.series,
           this.drawings,
-          this.selectedId ?? this.hoveredId,
+          this.selectedId,
+          this.hoveredId,
           this.draft,
           this.snapshotOverlay,
         ),
@@ -415,8 +611,8 @@ export class DrawingOverlayPrimitive implements ISeriesPrimitive<Time> {
 
   private findHit(x: number, y: number, tolerance = 8): DrawingHitResult | null {
     if (!this.chart || !this.series || this.drawings.length === 0) return null;
-    const paneWidth = this.chart.paneSize(0).width;
-    if (paneWidth <= 0) return null;
+    const paneSize = this.chart.paneSize(0);
+    if (paneSize.width <= 0) return null;
     const timeScale = this.chart.timeScale();
     const series = this.series;
     return findDrawingAtPoint(
@@ -426,8 +622,9 @@ export class DrawingOverlayPrimitive implements ISeriesPrimitive<Time> {
         toX: (t: number) => timeScale.timeToCoordinate(t as Time),
         toY: (p: number) => series.priceToCoordinate(p),
       },
-      paneWidth,
+      paneSize.width,
       tolerance,
+      paneSize.height,
     );
   }
 

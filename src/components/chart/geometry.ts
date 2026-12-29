@@ -1,4 +1,5 @@
 import type {
+  AnchorPoint,
   Candle,
   CandleInterval,
   ChartDrawing,
@@ -342,6 +343,160 @@ export function formatPct(val: number | null | undefined): string {
   return `${sign}${val.toFixed(2).replace(".", ",")}%`;
 }
 
+export interface BadgeRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export const FREE_LINE_BADGE_HEIGHT = 16;
+export const FREE_LINE_BADGE_OFFSET_Y = 8;
+
+export function formatFreeLinePrice(price: number): string {
+  return formatBrl(price).replace(/\u00a0/g, " ");
+}
+
+export function estimateFreeLineBadgeWidth(text: string): number {
+  return Math.ceil(text.length * 6.2 + 12);
+}
+
+/** Variação percentual em ordem cronológica (ponto mais antigo -> mais recente). */
+export function computeFreeLinePctDiff(
+  p0: AnchorPoint,
+  p1: AnchorPoint,
+): number | null {
+  if (!Number.isFinite(p0.price) || !Number.isFinite(p1.price)) return null;
+  const [start, end] = p0.time <= p1.time ? [p0, p1] : [p1, p0];
+  if (Math.abs(start.price) <= 1e-9) return null;
+  return ((end.price - start.price) / start.price) * 100;
+}
+
+export function computeFreeLineEndpointBadgeRects(params: {
+  x0: number;
+  y0: number;
+  w0: number;
+  x1?: number | null;
+  y1?: number | null;
+  w1?: number;
+  paneWidth: number;
+  paneHeight?: number;
+  badgeHeight?: number;
+  offsetY?: number;
+}): { first: BadgeRect; second: BadgeRect | null } {
+  const height = params.badgeHeight ?? FREE_LINE_BADGE_HEIGHT;
+  const offset = params.offsetY ?? FREE_LINE_BADGE_OFFSET_Y;
+  const paneW = params.paneWidth;
+  const paneH = params.paneHeight ?? Infinity;
+
+  const clampX = (centerX: number, width: number): number => {
+    if (paneW <= 0) return centerX - width / 2;
+    const maxX = Math.max(4, paneW - width - 4);
+    return Math.max(4, Math.min(centerX - width / 2, maxX));
+  };
+
+  const placeY = (anchorY: number, preferAbove: boolean): number => {
+    const aboveY = anchorY - offset - height;
+    const belowY = anchorY + offset;
+    if (preferAbove) {
+      if (aboveY < 4 && belowY + height <= paneH - 4) return belowY;
+      return Math.max(4, aboveY);
+    }
+    if (belowY + height > paneH - 4 && aboveY >= 4) return aboveY;
+    return Number.isFinite(paneH)
+      ? Math.min(belowY, Math.max(4, paneH - height - 4))
+      : belowY;
+  };
+
+  if (params.x1 == null || params.y1 == null) {
+    return {
+      first: {
+        x: clampX(params.x0, params.w0),
+        y: placeY(params.y0, true),
+        width: params.w0,
+        height,
+      },
+      second: null,
+    };
+  }
+
+  const w1 = params.w1 ?? params.w0;
+  let preferAbove0: boolean;
+  let preferAbove1: boolean;
+  if (params.y0 < params.y1 - 0.5) {
+    preferAbove0 = true;
+    preferAbove1 = false;
+  } else if (params.y0 > params.y1 + 0.5) {
+    preferAbove0 = false;
+    preferAbove1 = true;
+  } else {
+    const minHorizGap = (params.w0 + w1) / 2 + 12;
+    preferAbove0 = true;
+    preferAbove1 = Math.abs(params.x1 - params.x0) >= minHorizGap;
+  }
+
+  const first: BadgeRect = {
+    x: clampX(params.x0, params.w0),
+    y: placeY(params.y0, preferAbove0),
+    width: params.w0,
+    height,
+  };
+  const second: BadgeRect = {
+    x: clampX(params.x1, w1),
+    y: placeY(params.y1, preferAbove1),
+    width: w1,
+    height,
+  };
+
+  const horizOverlap =
+    first.x < second.x + second.width + 4 && first.x + first.width + 4 > second.x;
+  const vertOverlap =
+    first.y < second.y + second.height + 2 && first.y + first.height + 2 > second.y;
+  if (horizOverlap && vertOverlap) {
+    if (first.y + first.height + 4 + second.height <= paneH - 4) {
+      second.y = first.y + first.height + 4;
+    } else if (first.y - second.height - 4 >= 4) {
+      second.y = first.y - second.height - 4;
+    }
+  }
+
+  return { first, second };
+}
+
+export function computeFreeLineMidpointBadgeRect(params: {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  width: number;
+  paneWidth: number;
+  paneHeight?: number;
+  height?: number;
+}): BadgeRect {
+  const height = params.height ?? 19;
+  const paneW = params.paneWidth;
+  const paneH = params.paneHeight ?? Infinity;
+  const rawX = (params.x0 + params.x1) / 2 - params.width / 2;
+  const rawY = (params.y0 + params.y1) / 2 - height / 2;
+  const x =
+    paneW > 0
+      ? Math.max(4, Math.min(rawX, Math.max(4, paneW - params.width - 4)))
+      : rawX;
+  const y = Number.isFinite(paneH)
+    ? Math.max(4, Math.min(rawY, Math.max(4, paneH - height - 4)))
+    : Math.max(4, rawY);
+  return { x, y, width: params.width, height };
+}
+
+export function isPointInRect(px: number, py: number, rect: BadgeRect): boolean {
+  return (
+    px >= rect.x &&
+    px <= rect.x + rect.width &&
+    py >= rect.y &&
+    py <= rect.y + rect.height
+  );
+}
+
 export function formatCompactVolume(val: number): string {
   if (Math.abs(val) >= 1e9) return `${(val / 1e9).toFixed(2)}B`;
   if (Math.abs(val) >= 1e6) return `${(val / 1e6).toFixed(2)}M`;
@@ -388,6 +543,7 @@ export function hitTestDrawing(
   converters: CoordinateConverters,
   paneWidth: number,
   tolerance = 8,
+  paneHeight = Infinity,
 ): DrawingHitResult | null {
   if (!d.visible || d.points.length === 0 || paneWidth <= 0) return null;
 
@@ -447,6 +603,24 @@ export function hitTestDrawing(
       const aDist = Math.min(anchorDist(x0, y0), anchorDist(x1, y1));
       if (aDist <= anchorTol) {
         return { drawing: d, distance: aDist, priority: 2 };
+      }
+      if (d.tool_type === "FREE_LINE" && d.style.show_labels !== false) {
+        const { first, second } = computeFreeLineEndpointBadgeRects({
+          x0,
+          y0,
+          w0: estimateFreeLineBadgeWidth(formatFreeLinePrice(p0.price)),
+          x1,
+          y1,
+          w1: estimateFreeLineBadgeWidth(formatFreeLinePrice(p1.price)),
+          paneWidth,
+          paneHeight,
+        });
+        if (
+          isPointInRect(px, py, first) ||
+          (second !== null && isPointInRect(px, py, second))
+        ) {
+          return { drawing: d, distance: 0, priority: 1 };
+        }
       }
       const segDist = distanceToSegment(px, py, x0, y0, x1, y1);
       return segDist <= lineTol ? { drawing: d, distance: segDist, priority: 1 } : null;
@@ -553,10 +727,11 @@ export function findDrawingAtPoint(
   converters: CoordinateConverters,
   paneWidth: number,
   tolerance = 8,
+  paneHeight = Infinity,
 ): DrawingHitResult | null {
   let best: DrawingHitResult | null = null;
   for (const d of drawings) {
-    const hit = hitTestDrawing(d, point, converters, paneWidth, tolerance);
+    const hit = hitTestDrawing(d, point, converters, paneWidth, tolerance, paneHeight);
     if (!hit) continue;
     if (
       best === null ||
