@@ -1,0 +1,385 @@
+import type {
+  IChartApiBase,
+  IPrimitivePaneRenderer,
+  IPrimitivePaneView,
+  ISeriesApi,
+  ISeriesPrimitive,
+  SeriesAttachedParameter,
+  Time,
+} from "lightweight-charts";
+import type {
+  AnchorPoint,
+  ChartDrawing,
+  ChartSnapshot,
+  DrawingToolType,
+} from "../../../types/kami";
+import { computeFibonacciPrices } from "../geometry";
+
+type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
+
+export interface DraftDrawing {
+  toolType: DrawingToolType;
+  points: AnchorPoint[];
+  color: string;
+}
+
+export interface SnapshotOverlayMeta {
+  snapshot: ChartSnapshot;
+  drawings: ChartDrawing[];
+}
+
+class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
+  constructor(
+    private readonly chart: IChartApiBase<Time> | null,
+    private readonly series: ISeriesApi<"Candlestick", Time> | null,
+    private readonly drawings: ChartDrawing[],
+    private readonly selectedId: number | null,
+    private readonly draft: DraftDrawing | null,
+    private readonly snapshotOverlay: SnapshotOverlayMeta | null,
+  ) {}
+
+  draw(target: DrawTarget): void {
+    const chart = this.chart;
+    const series = this.series;
+    if (!chart || !series) return;
+
+    const timeScale = chart.timeScale();
+    const toX = (t: number): number | null =>
+      timeScale.timeToCoordinate(t as Time);
+    const toY = (p: number): number | null => series.priceToCoordinate(p);
+
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const renderDrawing = (
+        d: Pick<ChartDrawing, "tool_type" | "points" | "style" | "label" | "visible">,
+        opts: { selected?: boolean; isOverlay?: boolean } = {},
+      ) => {
+        if (!d.visible || d.points.length === 0) return;
+
+        ctx.save();
+        ctx.strokeStyle = opts.isOverlay ? "#f59e0b" : d.style.color || "#2962ff";
+        ctx.lineWidth = opts.selected ? d.style.line_width + 1 : d.style.line_width || 2;
+        if (d.style.line_style === "dashed" || opts.isOverlay) {
+          ctx.setLineDash([6, 4]);
+        } else if (d.style.line_style === "dotted") {
+          ctx.setLineDash([2, 3]);
+        }
+
+        const p0 = d.points[0];
+        const p1 = d.points[1];
+        const p2 = d.points[2];
+
+        switch (d.tool_type) {
+          case "HLINE": {
+            const y = toY(p0.price);
+            if (y === null) break;
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(mediaSize.width, y);
+            ctx.stroke();
+
+            if (d.style.show_labels) {
+              const txt = `${d.label ? `${d.label} ` : ""}R$ ${p0.price.toFixed(2)}`;
+              ctx.font = "bold 10px monospace";
+              const tw = ctx.measureText(txt).width + 8;
+              ctx.fillStyle = opts.isOverlay ? "rgba(245, 158, 11, 0.9)" : d.style.color;
+              ctx.fillRect(8, y - 16, tw, 15);
+              ctx.fillStyle = "#fff";
+              ctx.fillText(txt, 12, y - 5);
+            }
+            break;
+          }
+
+          case "HZONE": {
+            if (!p1) break;
+            const y0 = toY(p0.price);
+            const y1 = toY(p1.price);
+            if (y0 === null || y1 === null) break;
+            const top = Math.min(y0, y1);
+            const h = Math.max(2, Math.abs(y1 - y0));
+            ctx.fillStyle = opts.isOverlay
+              ? "rgba(245, 158, 11, 0.14)"
+              : d.style.fill_color || "rgba(41, 98, 255, 0.14)";
+            ctx.fillRect(0, top, mediaSize.width, h);
+            ctx.beginPath();
+            ctx.moveTo(0, top);
+            ctx.lineTo(mediaSize.width, top);
+            ctx.moveTo(0, top + h);
+            ctx.lineTo(mediaSize.width, top + h);
+            ctx.stroke();
+            break;
+          }
+
+          case "TRENDLINE":
+          case "FREE_LINE": {
+            if (!p1) break;
+            const x0 = toX(p0.time);
+            const y0 = toY(p0.price);
+            const x1 = toX(p1.time);
+            const y1 = toY(p1.price);
+            if (x0 === null || y0 === null || x1 === null || y1 === null) break;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+            this.drawAnchor(ctx, x0, y0, opts.selected);
+            this.drawAnchor(ctx, x1, y1, opts.selected);
+            break;
+          }
+
+          case "RAY": {
+            if (!p1) break;
+            const x0 = toX(p0.time);
+            const y0 = toY(p0.price);
+            const x1 = toX(p1.time);
+            const y1 = toY(p1.price);
+            if (x0 === null || y0 === null || x1 === null || y1 === null) break;
+            const dx = x1 - x0;
+            const dy = y1 - y0;
+            const scale = Math.abs(dx) > 0.1 ? (mediaSize.width - x0) / dx : 0;
+            const ex = Math.abs(dx) > 0.1 ? mediaSize.width : x1;
+            const ey = Math.abs(dx) > 0.1 ? y0 + dy * scale : y1;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(ex, ey);
+            ctx.stroke();
+            this.drawAnchor(ctx, x0, y0, opts.selected);
+            this.drawAnchor(ctx, x1, y1, opts.selected);
+            break;
+          }
+
+          case "CHANNEL": {
+            if (!p1 || !p2) break;
+            const x0 = toX(p0.time);
+            const y0 = toY(p0.price);
+            const x1 = toX(p1.time);
+            const y1 = toY(p1.price);
+            const y2 = toY(p2.price);
+            if (x0 === null || y0 === null || x1 === null || y1 === null || y2 === null) break;
+            const x2 = toX(p2.time) ?? x1;
+            const tFrac = Math.abs(x1 - x0) > 1 ? (x2 - x0) / (x1 - x0) : 0;
+            const baseAtX2 = y0 + (y1 - y0) * tFrac;
+            const dyOff = y2 - baseAtX2;
+
+            // Preenchimento translúcido do canal
+            ctx.fillStyle = opts.isOverlay
+              ? "rgba(245, 158, 11, 0.10)"
+              : d.style.fill_color || "rgba(41, 98, 255, 0.10)";
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.lineTo(x1, y1 + dyOff);
+            ctx.lineTo(x0, y0 + dyOff);
+            ctx.closePath();
+            ctx.fill();
+
+            // Bordas superior e inferior
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.moveTo(x0, y0 + dyOff);
+            ctx.lineTo(x1, y1 + dyOff);
+            ctx.stroke();
+
+            // Linha mediana (50%)
+            ctx.save();
+            ctx.setLineDash([4, 4]);
+            ctx.globalAlpha = 0.7;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0 + dyOff / 2);
+            ctx.lineTo(x1, y1 + dyOff / 2);
+            ctx.stroke();
+            ctx.restore();
+
+            this.drawAnchor(ctx, x0, y0, opts.selected);
+            this.drawAnchor(ctx, x1, y1, opts.selected);
+            this.drawAnchor(ctx, x2, y2, opts.selected);
+            break;
+          }
+
+          case "FIB_RETRACE": {
+            if (!p1) break;
+            const x0 = toX(p0.time) ?? 0;
+            const x1 = toX(p1.time) ?? mediaSize.width;
+            const left = Math.min(x0, x1);
+            const right = Math.max(Math.max(x0, x1), left + 120);
+            const levels = computeFibonacciPrices(
+              p0.price,
+              p1.price,
+              Boolean(d.style.show_extensions),
+            );
+            const colors = [
+              "#9099ad",
+              "#ef5350",
+              "#f59e0b",
+              "#26a69a",
+              "#2962ff",
+              "#ab47bc",
+              "#9099ad",
+              "#42a5f5",
+              "#66bb6a",
+            ];
+
+            levels.forEach((lvl, idx) => {
+              const y = toY(lvl.price);
+              if (y === null) return;
+              const col = colors[idx % colors.length];
+              ctx.strokeStyle = col;
+              ctx.lineWidth = lvl.level === 0.618 || lvl.level === 0.5 ? 1.8 : 1.1;
+              ctx.setLineDash(lvl.level > 1 ? [3, 3] : []);
+              ctx.beginPath();
+              ctx.moveTo(left, y);
+              ctx.lineTo(Math.min(right, mediaSize.width), y);
+              ctx.stroke();
+
+              ctx.fillStyle = col;
+              ctx.font = "10px monospace";
+              ctx.fillText(`${lvl.label} (R$ ${lvl.price.toFixed(2)})`, left + 4, y - 3);
+            });
+            break;
+          }
+        }
+        ctx.restore();
+      };
+
+      // Desenhos ativos salvos
+      for (const d of this.drawings) {
+        renderDrawing(d, { selected: d.id === this.selectedId });
+      }
+
+      // Sobreposição de Snapshot (estudo salvo para validar se deu certo!)
+      if (this.snapshotOverlay) {
+        const snap = this.snapshotOverlay.snapshot;
+        for (const sd of this.snapshotOverlay.drawings) {
+          renderDrawing(sd, { isOverlay: true });
+        }
+
+        // Linhas horizontais de Ref / Alvo / Stop do estudo
+        const drawRef = (price: number | null, label: string, color: string) => {
+          if (price === null) return;
+          const y = toY(price);
+          if (y === null) return;
+          ctx.save();
+          ctx.strokeStyle = color;
+          ctx.setLineDash([5, 5]);
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(mediaSize.width, y);
+          ctx.stroke();
+          ctx.fillStyle = color;
+          ctx.font = "bold 10px monospace";
+          ctx.fillText(`${label}: R$ ${price.toFixed(2)}`, mediaSize.width - 140, y - 4);
+          ctx.restore();
+        };
+
+        drawRef(snap.ref_price, "ESTUDO REF", "#f59e0b");
+        drawRef(snap.target_price, "ALVO", "#26a69a");
+        drawRef(snap.stop_price, "STOP", "#ef5350");
+
+        // Marcação vertical na data do estudo
+        const createdUnix = Math.floor(new Date(snap.created_at.replace(" ", "T") + "Z").getTime() / 1000);
+        const vx = toX(createdUnix);
+        if (vx !== null) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(245, 158, 11, 0.85)";
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(vx, 0);
+          ctx.lineTo(vx, mediaSize.height);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Pré-visualização de desenho em andamento
+      if (this.draft && this.draft.points.length > 0) {
+        renderDrawing({
+          tool_type: this.draft.toolType,
+          points: this.draft.points,
+          style: {
+            color: this.draft.color,
+            line_width: 2,
+            line_style: "dashed",
+            fill_color: "rgba(41, 98, 255, 0.12)",
+            show_labels: true,
+            show_extensions: false,
+          },
+          label: "Rascunho",
+          visible: true,
+        });
+      }
+    });
+  }
+
+  private drawAnchor(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    selected?: boolean,
+  ): void {
+    ctx.save();
+    ctx.fillStyle = selected ? "#ffffff" : "#2962ff";
+    ctx.strokeStyle = "#2962ff";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, selected ? 4.5 : 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+export class DrawingOverlayPrimitive implements ISeriesPrimitive<Time> {
+  private chart: IChartApiBase<Time> | null = null;
+  private series: ISeriesApi<"Candlestick", Time> | null = null;
+  private requestUpdate: (() => void) | null = null;
+  private drawings: ChartDrawing[] = [];
+  private selectedId: number | null = null;
+  private draft: DraftDrawing | null = null;
+  private snapshotOverlay: SnapshotOverlayMeta | null = null;
+  private readonly view: IPrimitivePaneView;
+
+  constructor() {
+    this.view = {
+      zOrder: () => "top",
+      renderer: () =>
+        new DrawingOverlayRenderer(
+          this.chart,
+          this.series,
+          this.drawings,
+          this.selectedId,
+          this.draft,
+          this.snapshotOverlay,
+        ),
+    };
+  }
+
+  attached(param: SeriesAttachedParameter<Time>): void {
+    this.chart = param.chart;
+    this.series = param.series as ISeriesApi<"Candlestick", Time>;
+    this.requestUpdate = param.requestUpdate;
+  }
+
+  detached(): void {
+    this.chart = null;
+    this.series = null;
+    this.requestUpdate = null;
+  }
+
+  setState(state: {
+    drawings?: ChartDrawing[];
+    selectedId?: number | null;
+    draft?: DraftDrawing | null;
+    snapshotOverlay?: SnapshotOverlayMeta | null;
+  }): void {
+    if (state.drawings !== undefined) this.drawings = state.drawings;
+    if (state.selectedId !== undefined) this.selectedId = state.selectedId;
+    if (state.draft !== undefined) this.draft = state.draft;
+    if (state.snapshotOverlay !== undefined) this.snapshotOverlay = state.snapshotOverlay;
+    this.requestUpdate?.();
+  }
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return [this.view];
+  }
+}

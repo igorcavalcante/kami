@@ -1,0 +1,1205 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CandlestickSeries,
+  ColorType,
+  CrosshairMode,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  createChart,
+  createSeriesMarkers,
+  type IChartApi,
+  type ISeriesApi,
+  type SeriesMarker,
+  type Time,
+} from "lightweight-charts";
+import {
+  Activity,
+  Camera,
+  GitBranch,
+  Layers,
+  Magnet,
+  Minus,
+  MousePointer2,
+  MoveUpRight,
+  RefreshCw,
+  SlidersHorizontal,
+  Square,
+  Trash2,
+  TrendingUp,
+  X,
+} from "lucide-react";
+
+import { kamiApi } from "../../api/kamiApi";
+import { useKamiStore } from "../../store/useKamiStore";
+import type {
+  AnchorPoint,
+  Candle,
+  CandlePatternHit,
+  ChartDrawing,
+  ChartPayload,
+  ChartPeriod,
+  DrawingToolType,
+  IndicatorVisibility,
+  SnapshotDirection,
+} from "../../types/kami";
+import {
+  formatBrl,
+  formatCompactVolume,
+  requiredPointsForTool,
+  snapPriceToOhlc,
+} from "./geometry";
+import { DrawingOverlayPrimitive } from "./primitives/DrawingOverlayPrimitive";
+import { VolumeProfilePrimitive } from "./primitives/VolumeProfilePrimitive";
+
+const PERIODS: Array<{ value: ChartPeriod; label: string }> = [
+  { value: "1D", label: "1D" },
+  { value: "1W", label: "1W" },
+  { value: "1M", label: "1M" },
+  { value: "1A", label: "1A" },
+  { value: "TOTAL", label: "Total" },
+];
+
+const TOOL_BUTTONS: Array<{
+  tool: DrawingToolType | "CURSOR";
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { tool: "CURSOR", label: "Cursor / Navegar", icon: <MousePointer2 size={16} /> },
+  { tool: "HLINE", label: "Suporte / Resistência", icon: <Minus size={16} /> },
+  { tool: "HZONE", label: "Zona S/R", icon: <Square size={16} /> },
+  { tool: "TRENDLINE", label: "Linha de Tendência", icon: <TrendingUp size={16} /> },
+  { tool: "RAY", label: "Raio (extensão à direita)", icon: <MoveUpRight size={16} /> },
+  { tool: "CHANNEL", label: "Canal Paralelo (3 cliques)", icon: <Layers size={16} /> },
+  { tool: "FIB_RETRACE", label: "Retração de Fibonacci", icon: <GitBranch size={16} /> },
+  { tool: "FREE_LINE", label: "Linha Livre", icon: <Activity size={16} /> },
+];
+
+export const ChartWorkspace: React.FC = () => {
+  const {
+    selectedAssetId,
+    portfolio,
+    period,
+    adjusted,
+    activeTool,
+    magnetEnabled,
+    indicatorParams,
+    indicatorVis,
+    overlaySnapshot,
+    setPeriod,
+    setAdjusted,
+    setActiveTool,
+    toggleMagnet,
+    toggleIndicator,
+    updateIndicatorParams,
+    applyIndicatorPreset,
+    setOverlaySnapshot,
+    setSyncMessage,
+    setErrorMessage,
+    refreshPortfolio,
+  } = useKamiStore();
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<"Candlestick", Time> | null>(null);
+  const vpPrimitiveRef = useRef<VolumeProfilePrimitive | null>(null);
+  const drawPrimitiveRef = useRef<DrawingOverlayPrimitive | null>(null);
+
+  const [payload, setPayload] = useState<ChartPayload | null>(null);
+  const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
+  const [draftPoints, setDraftPoints] = useState<AnchorPoint[]>([]);
+  const [showIndMenu, setShowIndMenu] = useState(false);
+  const [showDrawList, setShowDrawList] = useState(false);
+  const [showSnapModal, setShowSnapModal] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [loadingChart, setLoadingChart] = useState(false);
+  const [hoveredCandle, setHoveredCandle] = useState<Candle | null>(null);
+  const [hoveredPattern, setHoveredPattern] = useState<CandlePatternHit | null>(null);
+
+  // Snapshot modal form
+  const [snapTitle, setSnapTitle] = useState("");
+  const [snapThesis, setSnapThesis] = useState("");
+  const [snapDir, setSnapDir] = useState<SnapshotDirection>("BULLISH");
+  const [snapTarget, setSnapTarget] = useState("");
+  const [snapStop, setSnapStop] = useState("");
+
+  const activeAsset = useMemo(
+    () => portfolio.find((r) => r.asset.id === selectedAssetId) ?? null,
+    [portfolio, selectedAssetId],
+  );
+
+  // Refs para callbacks do chart sem recriar instância
+  const toolRef = useRef(activeTool);
+  const magnetRef = useRef(magnetEnabled);
+  const draftRef = useRef(draftPoints);
+  const payloadRef = useRef(payload);
+  toolRef.current = activeTool;
+  magnetRef.current = magnetEnabled;
+  draftRef.current = draftPoints;
+  payloadRef.current = payload;
+
+  // Carrega payload gráfico + desenhos ao mudar ativo, período, ajuste ou parâmetros
+  useEffect(() => {
+    if (!selectedAssetId) {
+      setPayload(null);
+      setDrawings([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingChart(true);
+    Promise.all([
+      kamiApi.getChartPayload({
+        asset_id: selectedAssetId,
+        period,
+        adjusted,
+        params: indicatorParams,
+      }),
+      kamiApi.listDrawings(selectedAssetId, period, null),
+    ])
+      .then(([p, d]) => {
+        if (cancelled) return;
+        setPayload(p);
+        setDrawings(d);
+        setDraftPoints([]);
+      })
+      .catch((err) => {
+        if (!cancelled) setErrorMessage(String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingChart(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAssetId, period, adjusted, indicatorParams, setErrorMessage]);
+
+  // Monta e atualiza gráfico TradingView lightweight-charts v5
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !payload || payload.candles.length === 0) return;
+
+    const chart = createChart(el, {
+      layout: {
+        background: { type: ColorType.Solid, color: "#0f131d" },
+        textColor: "#9099ad",
+        fontFamily: "JetBrains Mono, ui-monospace, monospace",
+        // Mantido ativo em conformidade com a licença Apache-2.0 do TradingView Lightweight Charts™
+        attributionLogo: true,
+      },
+      grid: {
+        vertLines: { color: "#1a2030" },
+        horzLines: { color: "#1a2030" },
+      },
+      crosshair: { mode: CrosshairMode.Normal },
+      rightPriceScale: { borderColor: "#262d3d" },
+      timeScale: { borderColor: "#262d3d", timeVisible: true, rightOffset: 6 },
+      width: el.clientWidth,
+      height: el.clientHeight,
+    });
+    chartRef.current = chart;
+
+    // Pane 0: Candlestick
+    const candleSeries = chart.addSeries(
+      CandlestickSeries,
+      {
+        upColor: "#26a69a",
+        downColor: "#ef5350",
+        borderUpColor: "#26a69a",
+        borderDownColor: "#ef5350",
+        wickUpColor: "#26a69a",
+        wickDownColor: "#ef5350",
+      },
+      0,
+    );
+    candleSeries.setData(
+      payload.candles.map((c) => ({
+        time: c.timestamp as Time,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+      })),
+    );
+    candleSeriesRef.current = candleSeries;
+
+    // Primitives (Volume Profile + Ferramentas de Desenho)
+    const vpPrimitive = new VolumeProfilePrimitive();
+    candleSeries.attachPrimitive(vpPrimitive);
+    vpPrimitiveRef.current = vpPrimitive;
+
+    const drawPrimitive = new DrawingOverlayPrimitive();
+    candleSeries.attachPrimitive(drawPrimitive);
+    drawPrimitiveRef.current = drawPrimitive;
+    drawPrimitive.setState({
+      drawings,
+      snapshotOverlay: overlaySnapshot
+        ? { snapshot: overlaySnapshot.snapshot, drawings: overlaySnapshot.drawings }
+        : null,
+    });
+
+    // Médias Móveis (overlay sem poluir escala de preço)
+    const auxLineOpts = {
+      lastValueVisible: false,
+      priceLineVisible: false,
+    };
+    if (indicatorVis.emaFast && payload.ema_fast.length > 0) {
+      const s = chart.addSeries(
+        LineSeries,
+        { color: "#f59e0b", lineWidth: 1, ...auxLineOpts },
+        0,
+      );
+      s.setData(payload.ema_fast.map((p) => ({ time: p.time as Time, value: p.value })));
+    }
+    if (indicatorVis.emaSlow && payload.ema_slow.length > 0) {
+      const s = chart.addSeries(
+        LineSeries,
+        { color: "#2962ff", lineWidth: 1, ...auxLineOpts },
+        0,
+      );
+      s.setData(payload.ema_slow.map((p) => ({ time: p.time as Time, value: p.value })));
+    }
+    if (indicatorVis.smaLong && payload.sma_long.length > 0) {
+      const s = chart.addSeries(
+        LineSeries,
+        { color: "#e040fb", lineWidth: 2, ...auxLineOpts },
+        0,
+      );
+      s.setData(payload.sma_long.map((p) => ({ time: p.time as Time, value: p.value })));
+    }
+
+    // Bandas de Bollinger (20, 2)
+    if (indicatorVis.bollinger && payload.bollinger.length > 0) {
+      const upper = chart.addSeries(
+        LineSeries,
+        { color: "rgba(100, 181, 246, 0.55)", lineWidth: 1, ...auxLineOpts },
+        0,
+      );
+      const mid = chart.addSeries(
+        LineSeries,
+        {
+          color: "rgba(100, 181, 246, 0.35)",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          ...auxLineOpts,
+        },
+        0,
+      );
+      const lower = chart.addSeries(
+        LineSeries,
+        { color: "rgba(100, 181, 246, 0.55)", lineWidth: 1, ...auxLineOpts },
+        0,
+      );
+      upper.setData(payload.bollinger.map((b) => ({ time: b.time as Time, value: b.upper })));
+      mid.setData(payload.bollinger.map((b) => ({ time: b.time as Time, value: b.middle })));
+      lower.setData(payload.bollinger.map((b) => ({ time: b.time as Time, value: b.lower })));
+    }
+
+    // Padrões de Candle (marcadores discretos por padrão; texto só se showPatternLabels = true)
+    const filteredPatterns = payload.patterns.filter((p) => {
+      if (p.bias === "BULLISH") return indicatorVis.patternsBullish;
+      if (p.bias === "BEARISH") return indicatorVis.patternsBearish;
+      return indicatorVis.patternsNeutral;
+    });
+    if (indicatorVis.patterns && filteredPatterns.length > 0) {
+      const markers: SeriesMarker<Time>[] = filteredPatterns.map((p) => ({
+        time: p.time as Time,
+        position: p.bias === "BEARISH" ? "aboveBar" : "belowBar",
+        color:
+          p.bias === "BULLISH"
+            ? "#26a69a"
+            : p.bias === "BEARISH"
+              ? "#ef5350"
+              : "#9099ad",
+        shape:
+          p.bias === "BULLISH"
+            ? "arrowUp"
+            : p.bias === "BEARISH"
+              ? "arrowDown"
+              : "circle",
+        ...(indicatorVis.showPatternLabels ? { text: p.label } : {}),
+      }));
+      createSeriesMarkers(candleSeries, markers);
+    }
+
+    // Pane 1: Volume (Cotas ou Financeiro)
+    const volSeries = chart.addSeries(
+      HistogramSeries,
+      {
+        priceFormat: { type: "volume" },
+        lastValueVisible: false,
+        priceLineVisible: false,
+      },
+      1,
+    );
+    volSeries.setData(
+      payload.candles.map((c) => {
+        const finVal =
+          c.financial_volume ?? ((c.high + c.low + c.close) / 3) * c.volume;
+        return {
+          time: c.timestamp as Time,
+          value: indicatorVis.financialVolume ? finVal : c.volume,
+          color:
+            c.close >= c.open
+              ? "rgba(38, 166, 154, 0.45)"
+              : "rgba(239, 83, 80, 0.45)",
+        };
+      }),
+    );
+
+    let nextPane = 2;
+
+    // Pane IFR (RSI 14)
+    const hasRsi = indicatorVis.rsi && payload.rsi.length > 0;
+    if (hasRsi) {
+      const rsiSeries = chart.addSeries(
+        LineSeries,
+        { color: "#ab47bc", lineWidth: 2, priceLineVisible: false },
+        nextPane,
+      );
+      rsiSeries.setData(payload.rsi.map((p) => ({ time: p.time as Time, value: p.value })));
+      rsiSeries.createPriceLine({
+        price: 70,
+        color: "rgba(239, 83, 80, 0.45)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+      });
+      rsiSeries.createPriceLine({
+        price: 50,
+        color: "rgba(144, 153, 173, 0.25)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: false,
+      });
+      rsiSeries.createPriceLine({
+        price: 30,
+        color: "rgba(38, 166, 154, 0.45)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+      });
+      nextPane += 1;
+    }
+
+    // Pane MACD (12, 26, 9)
+    const hasMacd = indicatorVis.macd && payload.macd.length > 0;
+    if (hasMacd) {
+      const macdHist = chart.addSeries(
+        HistogramSeries,
+        { lastValueVisible: false, priceLineVisible: false },
+        nextPane,
+      );
+      macdHist.setData(
+        payload.macd
+          .filter((p) => p.histogram !== null)
+          .map((p, idx, arr) => {
+            const h = p.histogram as number;
+            const prevH = idx > 0 ? (arr[idx - 1].histogram as number) : 0;
+            const color =
+              h >= 0
+                ? h >= prevH
+                  ? "#26a69a"
+                  : "rgba(38, 166, 154, 0.45)"
+                : h <= prevH
+                  ? "#ef5350"
+                  : "rgba(239, 83, 80, 0.45)";
+            return { time: p.time as Time, value: h, color };
+          }),
+      );
+      const macdLine = chart.addSeries(
+        LineSeries,
+        { color: "#2962ff", lineWidth: 1, ...auxLineOpts },
+        nextPane,
+      );
+      macdLine.setData(payload.macd.map((p) => ({ time: p.time as Time, value: p.macd })));
+      const sigLine = chart.addSeries(
+        LineSeries,
+        { color: "#f59e0b", lineWidth: 1, ...auxLineOpts },
+        nextPane,
+      );
+      sigLine.setData(
+        payload.macd
+          .filter((p) => p.signal !== null)
+          .map((p) => ({ time: p.time as Time, value: p.signal as number })),
+      );
+    }
+
+    // Alturas dinâmicas dos panes conforme quantidade de osciladores ativos
+    const panes = chart.panes();
+    const oscCount = (hasRsi ? 1 : 0) + (hasMacd ? 1 : 0);
+    const totalH = el.clientHeight;
+    if (oscCount === 0) {
+      if (panes[0]) panes[0].setHeight(Math.max(260, Math.floor(totalH * 0.82)));
+      if (panes[1]) panes[1].setHeight(Math.max(60, Math.floor(totalH * 0.16)));
+    } else if (oscCount === 1) {
+      if (panes[0]) panes[0].setHeight(Math.max(240, Math.floor(totalH * 0.64)));
+      if (panes[1]) panes[1].setHeight(Math.max(55, Math.floor(totalH * 0.14)));
+      if (panes[2]) panes[2].setHeight(Math.max(85, Math.floor(totalH * 0.20)));
+    } else {
+      if (panes[0]) panes[0].setHeight(Math.max(220, Math.floor(totalH * 0.54)));
+      if (panes[1]) panes[1].setHeight(Math.max(50, Math.floor(totalH * 0.12)));
+      if (panes[2]) panes[2].setHeight(Math.max(70, Math.floor(totalH * 0.16)));
+      if (panes[3]) panes[3].setHeight(Math.max(70, Math.floor(totalH * 0.16)));
+    }
+
+    // Zoom inicial confortável em 1D / 1W em vez de espremer anos de histórico
+    const nBars = payload.candles.length;
+    const defaultBars =
+      payload.period === "1D" ? 120 : payload.period === "1W" ? 80 : nBars;
+    if (nBars > defaultBars) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: nBars - defaultBars,
+        to: nBars + 5,
+      });
+    } else {
+      chart.timeScale().fitContent();
+    }
+
+    // Volume Profile dinâmico por range visível
+    let vpTimer: number | null = null;
+    const refreshVolumeProfile = () => {
+      if (!indicatorVis.volumeProfile) {
+        vpPrimitive.setProfile(null);
+        return;
+      }
+      const vr = chart.timeScale().getVisibleRange();
+      const fromTs = vr ? Number(vr.from) : undefined;
+      const toTs = vr ? Number(vr.to) : undefined;
+      kamiApi
+        .getVolumeProfile({
+          asset_id: payload.asset_id,
+          period: payload.period,
+          adjusted: payload.adjusted,
+          from_ts: Number.isFinite(fromTs) ? fromTs : undefined,
+          to_ts: Number.isFinite(toTs) ? toTs : undefined,
+          num_bins: 24,
+          use_financial_volume: indicatorVis.financialVolume,
+        })
+        .then((vp) => vpPrimitive.setProfile(vp))
+        .catch(() => {});
+    };
+
+    refreshVolumeProfile();
+    chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+      if (vpTimer) window.clearTimeout(vpTimer);
+      vpTimer = window.setTimeout(refreshVolumeProfile, 180);
+    });
+
+    // Interação de desenho (clique no gráfico)
+    chart.subscribeClick((param) => {
+      const currentTool = toolRef.current;
+      if (currentTool === "CURSOR" || !param.point || param.time === undefined) return;
+      const rawPrice = candleSeries.coordinateToPrice(param.point.y);
+      if (rawPrice === null) return;
+      const clickTime = Number(param.time);
+      const candle = payloadRef.current?.candles.find((c) => c.timestamp === clickTime);
+      const price = magnetRef.current
+        ? snapPriceToOhlc(candle, rawPrice)
+        : Number(rawPrice.toFixed(4));
+
+      const nextPts = [...draftRef.current, { time: clickTime, price }];
+      const needed = requiredPointsForTool(currentTool);
+
+      if (nextPts.length < needed) {
+        setDraftPoints(nextPts);
+        drawPrimitive.setState({
+          draft: { toolType: currentTool, points: nextPts, color: "#2962ff" },
+        });
+      } else {
+        setDraftPoints([]);
+        drawPrimitive.setState({ draft: null });
+        const curPayload = payloadRef.current;
+        if (!curPayload) return;
+        const defaultColor =
+          currentTool === "HLINE"
+            ? "#f59e0b"
+            : currentTool === "FIB_RETRACE"
+              ? "#2962ff"
+              : "#42a5f5";
+        kamiApi
+          .saveDrawing({
+            asset_id: curPayload.asset_id,
+            period: curPayload.period,
+            snapshot_id: null,
+            tool_type: currentTool,
+            points: nextPts,
+            style: {
+              color: defaultColor,
+              line_width: 2,
+              line_style: "solid",
+              fill_color: "rgba(41, 98, 255, 0.12)",
+              show_labels: true,
+              show_extensions: false,
+            },
+            label: currentTool === "HLINE" ? "S/R" : null,
+            visible: true,
+            locked: false,
+          })
+          .then((saved) => {
+            setDrawings((prev) => [...prev, saved]);
+            setActiveTool("CURSOR");
+            setSyncMessage("Desenho salvo no SQLite.");
+          })
+          .catch((e) => setErrorMessage(String(e)));
+      }
+    });
+
+    // Hover OHLCV + padrão de candle no HUD e preview de desenho em andamento
+    chart.subscribeCrosshairMove((param) => {
+      if (param.time !== undefined) {
+        const ts = Number(param.time);
+        const c = payloadRef.current?.candles.find((bar) => bar.timestamp === ts) ?? null;
+        setHoveredCandle(c);
+        if (indicatorVis.patterns && c) {
+          const hit = filteredPatterns.find((p) => p.time === ts) ?? null;
+          setHoveredPattern(hit);
+        } else {
+          setHoveredPattern(null);
+        }
+      } else {
+        setHoveredCandle(null);
+        setHoveredPattern(null);
+      }
+
+      const currentTool = toolRef.current;
+      if (currentTool === "CURSOR" || draftRef.current.length === 0 || !param.point || param.time === undefined) {
+        return;
+      }
+      const rawPrice = candleSeries.coordinateToPrice(param.point.y);
+      if (rawPrice === null) return;
+      drawPrimitive.setState({
+        draft: {
+          toolType: currentTool,
+          points: [...draftRef.current, { time: Number(param.time), price: rawPrice }],
+          color: "#2962ff",
+        },
+      });
+    });
+
+    const resizeObs = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        chart.applyOptions({
+          width: entry.contentRect.width,
+          height: entry.contentRect.height,
+        });
+      }
+    });
+    resizeObs.observe(el);
+
+    return () => {
+      if (vpTimer) window.clearTimeout(vpTimer);
+      resizeObs.disconnect();
+      chart.remove();
+      chartRef.current = null;
+      candleSeriesRef.current = null;
+      vpPrimitiveRef.current = null;
+      drawPrimitiveRef.current = null;
+    };
+  }, [payload, indicatorVis, indicatorParams]);
+
+  // Atualiza desenhos/overlay sem recriar o gráfico inteiro
+  useEffect(() => {
+    drawPrimitiveRef.current?.setState({
+      drawings,
+      snapshotOverlay: overlaySnapshot
+        ? { snapshot: overlaySnapshot.snapshot, drawings: overlaySnapshot.drawings }
+        : null,
+    });
+  }, [drawings, overlaySnapshot]);
+
+  const handleSyncAsset = async () => {
+    if (!selectedAssetId) return;
+    setSyncing(true);
+    setErrorMessage(null);
+    try {
+      const report = await kamiApi.syncAssetData(selectedAssetId, true);
+      setSyncMessage(
+        `${report.ticker}: ${report.candles_saved} candles e ${report.events_saved} eventos sincronizados.`,
+      );
+      await refreshPortfolio();
+      const refreshed = await kamiApi.getChartPayload({
+        asset_id: selectedAssetId,
+        period,
+        adjusted,
+        params: indicatorParams,
+      });
+      setPayload(refreshed);
+    } catch (err) {
+      setErrorMessage(String(err));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleDeleteDrawing = async (id: number) => {
+    try {
+      await kamiApi.deleteDrawing(id);
+      setDrawings((prev) => prev.filter((d) => d.id !== id));
+    } catch (err) {
+      setErrorMessage(String(err));
+    }
+  };
+
+  const handleSaveSnapshot = async () => {
+    if (!payload || !snapTitle.trim()) return;
+    const lastCandle = payload.candles[payload.candles.length - 1];
+    const vr = chartRef.current?.timeScale().getVisibleRange();
+    let pngBase64: string | null = null;
+    try {
+      const canvas = chartRef.current?.takeScreenshot();
+      if (canvas) pngBase64 = canvas.toDataURL("image/png");
+    } catch {
+      pngBase64 = null;
+    }
+
+    try {
+      await kamiApi.createSnapshot({
+        asset_id: payload.asset_id,
+        period: payload.period,
+        title: snapTitle.trim(),
+        thesis: snapThesis.trim(),
+        direction: snapDir,
+        ref_price: lastCandle ? lastCandle.close : 0,
+        target_price: snapTarget.trim() ? Number(snapTarget.replace(",", ".")) : null,
+        stop_price: snapStop.trim() ? Number(snapStop.replace(",", ".")) : null,
+        visible_from: vr ? Number(vr.from) : null,
+        visible_to: vr ? Number(vr.to) : null,
+        indicators_state_json: JSON.stringify({ vis: indicatorVis, params: indicatorParams }),
+        png_base64: pngBase64,
+      });
+      setShowSnapModal(false);
+      setSnapTitle("");
+      setSnapThesis("");
+      setSnapTarget("");
+      setSnapStop("");
+      setSyncMessage("Estudo salvo com sucesso para revisão posterior!");
+      await refreshPortfolio();
+    } catch (err) {
+      setErrorMessage(String(err));
+    }
+  };
+
+  const lastCandle = payload?.candles[payload.candles.length - 1];
+  const hudCandle = hoveredCandle ?? lastCandle;
+
+  const activeChips: Array<{ key: keyof IndicatorVisibility; label: string; color?: string }> = [];
+  if (indicatorVis.emaFast) activeChips.push({ key: "emaFast", label: `EMA ${indicatorParams.ema_fast}`, color: "#f59e0b" });
+  if (indicatorVis.emaSlow) activeChips.push({ key: "emaSlow", label: `EMA ${indicatorParams.ema_slow}`, color: "#2962ff" });
+  if (indicatorVis.smaLong) activeChips.push({ key: "smaLong", label: `SMA ${indicatorParams.sma_long}`, color: "#e040fb" });
+  if (indicatorVis.bollinger) activeChips.push({ key: "bollinger", label: `BB ${indicatorParams.bb_period},${indicatorParams.bb_std_dev}`, color: "#64b5f6" });
+  if (indicatorVis.volumeProfile) activeChips.push({ key: "volumeProfile", label: "VPVR", color: "#26a69a" });
+  if (indicatorVis.rsi) activeChips.push({ key: "rsi", label: `IFR ${indicatorParams.rsi_period}`, color: "#ab47bc" });
+  if (indicatorVis.macd) activeChips.push({ key: "macd", label: `MACD ${indicatorParams.macd_fast},${indicatorParams.macd_slow},${indicatorParams.macd_signal}`, color: "#2962ff" });
+  if (indicatorVis.patterns) activeChips.push({ key: "patterns", label: "Padrões", color: "#9099ad" });
+  const activeIndCount = activeChips.length;
+
+  return (
+    <div className="chart-workspace">
+      {/* Barra superior do gráfico */}
+      <div className="chart-toolbar">
+        <div className="toolbar-group">
+          <strong className="ticker" style={{ marginRight: 6 }}>
+            {activeAsset ? activeAsset.asset.ticker : "—"}
+          </strong>
+          {activeAsset && (
+            <span className="badge">{activeAsset.asset.asset_type}</span>
+          )}
+          <div className="divider-v" />
+          {PERIODS.map((p) => (
+            <button
+              key={p.value}
+              className={`period-btn ${period === p.value ? "active" : ""}`}
+              onClick={() => setPeriod(p.value)}
+            >
+              {p.label}
+            </button>
+          ))}
+          <div className="divider-v" />
+          <button
+            className={`period-btn ${adjusted ? "active" : ""}`}
+            onClick={() => setAdjusted(!adjusted)}
+            title="Alterna série ajustada por proventos/splits vs nominal"
+          >
+            {adjusted ? "ADJ" : "NOM"}
+          </button>
+        </div>
+
+        <div className="toolbar-group">
+          <button
+            className={`btn btn-sm ${showIndMenu ? "btn-primary" : ""}`}
+            onClick={() => {
+              setShowIndMenu((v) => !v);
+              setShowDrawList(false);
+            }}
+          >
+            <SlidersHorizontal size={14} />{" "}
+            {activeIndCount > 0 ? `Indicadores (${activeIndCount})` : "Indicadores"}
+          </button>
+          <button
+            className={`btn btn-sm ${showDrawList ? "btn-primary" : ""}`}
+            onClick={() => {
+              setShowDrawList((v) => !v);
+              setShowIndMenu(false);
+            }}
+          >
+            <Layers size={14} /> Desenhos ({drawings.length})
+          </button>
+          <button
+            className="btn btn-sm"
+            onClick={() => setShowSnapModal(true)}
+            disabled={!payload || payload.candles.length === 0}
+          >
+            <Camera size={14} /> Salvar Estudo
+          </button>
+          <button
+            className="btn btn-sm btn-primary"
+            onClick={handleSyncAsset}
+            disabled={!selectedAssetId || syncing}
+          >
+            <RefreshCw size={14} /> {syncing ? "Sincronizando..." : "Sync Yahoo"}
+          </button>
+        </div>
+      </div>
+
+      {/* Área principal: barra lateral de desenho + canvas */}
+      <div className="chart-stage">
+        <div className="drawing-bar">
+          {TOOL_BUTTONS.map((b) => (
+            <button
+              key={b.tool}
+              className={`btn-icon ${activeTool === b.tool ? "active" : ""}`}
+              title={b.label}
+              onClick={() => {
+                setActiveTool(b.tool);
+                setDraftPoints([]);
+              }}
+            >
+              {b.icon}
+            </button>
+          ))}
+          <div style={{ width: 22, height: 1, background: "var(--border)", margin: "4px 0" }} />
+          <button
+            className={`btn-icon ${magnetEnabled ? "active" : ""}`}
+            title="Ímã OHLC (snap magnético nos candles)"
+            onClick={toggleMagnet}
+          >
+            <Magnet size={16} />
+          </button>
+        </div>
+
+        <div className="chart-canvas-wrap">
+          {!selectedAssetId ? (
+            <div className="empty-state">
+              <TrendingUp size={36} />
+              <strong>Adicione um ativo B3 na aba Carteira</strong>
+              <span>Ex.: PETR4, VALE3, ITUB4, HGLG11, BOVA11 (com ou sem cotas).</span>
+            </div>
+          ) : loadingChart ? (
+            <div className="empty-state">Carregando gráfico...</div>
+          ) : !payload || payload.candles.length === 0 ? (
+            <div className="empty-state">
+              <strong>Nenhum histórico carregado para {activeAsset?.asset.ticker}</strong>
+              <span>Clique em &ldquo;Sync Yahoo&rdquo; acima para baixar velas, splits e proventos.</span>
+              <button className="btn btn-primary" onClick={handleSyncAsset} disabled={syncing}>
+                <RefreshCw size={14} /> {syncing ? "Sincronizando..." : "Baixar Histórico da B3"}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="chart-hud">
+                <div className="chart-hud-main">
+                  <strong>{payload.ticker}</strong>
+                  {hudCandle && (
+                    <>
+                      <span>O {hudCandle.open.toFixed(2)}</span>
+                      <span>H {hudCandle.high.toFixed(2)}</span>
+                      <span>L {hudCandle.low.toFixed(2)}</span>
+                      <span className={hudCandle.close >= hudCandle.open ? "pos" : "neg"}>
+                        C {hudCandle.close.toFixed(2)}
+                      </span>
+                      <span>
+                        Vol {formatCompactVolume(
+                          indicatorVis.financialVolume
+                            ? (hudCandle.financial_volume ??
+                                ((hudCandle.high + hudCandle.low + hudCandle.close) / 3) *
+                                  hudCandle.volume)
+                            : hudCandle.volume,
+                        )}
+                      </span>
+                    </>
+                  )}
+                  {hoveredPattern && (
+                    <span
+                      className={`badge ${
+                        hoveredPattern.bias === "BULLISH"
+                          ? "badge-bull"
+                          : hoveredPattern.bias === "BEARISH"
+                            ? "badge-bear"
+                            : ""
+                      }`}
+                    >
+                      {hoveredPattern.label}
+                    </span>
+                  )}
+                  {activeTool !== "CURSOR" && (
+                    <span style={{ color: "#70a5ff" }}>
+                      {activeTool} ({draftPoints.length}/{requiredPointsForTool(activeTool)})
+                    </span>
+                  )}
+                </div>
+                {activeChips.length > 0 && (
+                  <div className="chart-hud-chips">
+                    {activeChips.map((chip) => (
+                      <span key={chip.key} className="indicator-chip">
+                        {chip.color && (
+                          <span style={{ color: chip.color }}>●</span>
+                        )}
+                        {chip.label}
+                        <button
+                          type="button"
+                          title={`Ocultar ${chip.label}`}
+                          onClick={() => toggleIndicator(chip.key)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
+            </>
+          )}
+
+          {overlaySnapshot && (
+            <div className="overlay-banner">
+              <span>
+                Estudo sobreposto: {overlaySnapshot.snapshot.title} (Ref{" "}
+                {formatBrl(overlaySnapshot.snapshot.ref_price)})
+              </span>
+              <button
+                className="btn-icon"
+                style={{ color: "#fff", padding: 2 }}
+                onClick={() => setOverlaySnapshot(null)}
+                title="Fechar sobreposição"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* Popover de Indicadores */}
+          {showIndMenu && (
+            <div className="popover">
+              <h4>Presets</h4>
+              <div className="preset-bar">
+                <button
+                  className="btn btn-sm"
+                  onClick={() => applyIndicatorPreset("clean")}
+                >
+                  Limpo
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => applyIndicatorPreset("trend")}
+                >
+                  Tendência
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => applyIndicatorPreset("full")}
+                >
+                  Completo
+                </button>
+              </div>
+              <h4>Médias e Volatilidade</h4>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.emaFast}
+                    onChange={() => toggleIndicator("emaFast")}
+                  />
+                  EMA {indicatorParams.ema_fast}
+                </label>
+                <span style={{ color: "#f59e0b" }}>●</span>
+              </div>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.emaSlow}
+                    onChange={() => toggleIndicator("emaSlow")}
+                  />
+                  EMA {indicatorParams.ema_slow}
+                </label>
+                <span style={{ color: "#2962ff" }}>●</span>
+              </div>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.smaLong}
+                    onChange={() => toggleIndicator("smaLong")}
+                  />
+                  SMA {indicatorParams.sma_long}
+                </label>
+                <span style={{ color: "#e040fb" }}>●</span>
+              </div>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.bollinger}
+                    onChange={() => toggleIndicator("bollinger")}
+                  />
+                  Bandas de Bollinger ({indicatorParams.bb_period}, {indicatorParams.bb_std_dev})
+                </label>
+              </div>
+
+              <h4>Volume e Momentum</h4>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.financialVolume}
+                    onChange={() => toggleIndicator("financialVolume")}
+                  />
+                  Usar Volume Financeiro (R$)
+                </label>
+              </div>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.volumeProfile}
+                    onChange={() => toggleIndicator("volumeProfile")}
+                  />
+                  Volume Profile (VPVR / POC)
+                </label>
+              </div>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.rsi}
+                    onChange={() => toggleIndicator("rsi")}
+                  />
+                  IFR / RSI ({indicatorParams.rsi_period})
+                </label>
+              </div>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.macd}
+                    onChange={() => toggleIndicator("macd")}
+                  />
+                  MACD ({indicatorParams.macd_fast},{indicatorParams.macd_slow},
+                  {indicatorParams.macd_signal})
+                </label>
+              </div>
+
+              <div className="form-grid" style={{ gridTemplateColumns: "1fr 1fr 1fr" }}>
+                <div className="field">
+                  <label>Fast</label>
+                  <input
+                    type="number"
+                    min={2}
+                    value={indicatorParams.macd_fast}
+                    onChange={(e) =>
+                      updateIndicatorParams({ macd_fast: Number(e.target.value) || 12 })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Slow</label>
+                  <input
+                    type="number"
+                    min={3}
+                    value={indicatorParams.macd_slow}
+                    onChange={(e) =>
+                      updateIndicatorParams({ macd_slow: Number(e.target.value) || 26 })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Signal</label>
+                  <input
+                    type="number"
+                    min={2}
+                    value={indicatorParams.macd_signal}
+                    onChange={(e) =>
+                      updateIndicatorParams({ macd_signal: Number(e.target.value) || 9 })
+                    }
+                  />
+                </div>
+              </div>
+
+              <h4>Padrões de Candle</h4>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.patterns}
+                    onChange={() => toggleIndicator("patterns")}
+                  />
+                  Detectar padrões automaticamente
+                </label>
+              </div>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.patternsBullish}
+                    onChange={() => toggleIndicator("patternsBullish")}
+                  />
+                  Alta
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.patternsBearish}
+                    onChange={() => toggleIndicator("patternsBearish")}
+                  />
+                  Baixa
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.patternsNeutral}
+                    onChange={() => toggleIndicator("patternsNeutral")}
+                  />
+                  Neutro
+                </label>
+              </div>
+              <div className="ind-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={indicatorVis.showPatternLabels}
+                    onChange={() => toggleIndicator("showPatternLabels")}
+                  />
+                  Mostrar nomes dos padrões no gráfico
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* Popover de Desenhos Salvos */}
+          {showDrawList && (
+            <div className="popover">
+              <h4>Desenhos ({period})</h4>
+              {drawings.length === 0 ? (
+                <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>
+                  Nenhum desenho salvo neste período.
+                </span>
+              ) : (
+                drawings.map((d) => (
+                  <div key={d.id} className="ind-row">
+                    <span>
+                      <strong>{d.tool_type}</strong>{" "}
+                      <span style={{ color: "var(--text-secondary)" }}>
+                        {d.points[0] ? `R$ ${d.points[0].price.toFixed(2)}` : ""}
+                      </span>
+                    </span>
+                    <button
+                      className="btn-icon"
+                      onClick={() => handleDeleteDrawing(d.id)}
+                      title="Excluir desenho"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Modal Salvar Estudo / Snapshot */}
+      {showSnapModal && payload && (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <div className="modal-header">
+              <h3>Salvar Estudo — {payload.ticker} ({period})</h3>
+              <button className="btn-icon" onClick={() => setShowSnapModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field full">
+                  <label>Título do Estudo</label>
+                  <input
+                    placeholder="Ex.: Rompimento de resistência com volume acima da média"
+                    value={snapTitle}
+                    onChange={(e) => setSnapTitle(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Direção Esperada</label>
+                  <select
+                    value={snapDir}
+                    onChange={(e) => setSnapDir(e.target.value as SnapshotDirection)}
+                  >
+                    <option value="BULLISH">Alta</option>
+                    <option value="BEARISH">Baixa</option>
+                    <option value="NEUTRAL">Neutro</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Preço de Referência</label>
+                  <input value={lastCandle ? lastCandle.close.toFixed(2) : "—"} disabled />
+                </div>
+                <div className="field">
+                  <label>Preço-Alvo (opcional)</label>
+                  <input
+                    placeholder="ex.: 42.50"
+                    value={snapTarget}
+                    onChange={(e) => setSnapTarget(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Stop (opcional)</label>
+                  <input
+                    placeholder="ex.: 34.00"
+                    value={snapStop}
+                    onChange={(e) => setSnapStop(e.target.value)}
+                  />
+                </div>
+                <div className="field full">
+                  <label>Tese / Observações</label>
+                  <textarea
+                    rows={3}
+                    placeholder="Descreva os motivos da entrada, suporte/resistência, padrão de candle ou divergência..."
+                    value={snapThesis}
+                    onChange={(e) => setSnapThesis(e.target.value)}
+                  />
+                </div>
+              </div>
+              <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                Será salva uma cópia imutável dos {drawings.length} desenho(s) atuais + captura PNG
+                para comparar posteriormente se a análise deu certo.
+              </span>
+            </div>
+            <div className="modal-footer">
+              <button className="btn" onClick={() => setShowSnapModal(false)}>
+                Cancelar
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={handleSaveSnapshot}
+                disabled={!snapTitle.trim()}
+              >
+                Salvar Estudo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

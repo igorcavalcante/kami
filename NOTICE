@@ -1,0 +1,69 @@
+Kami — Sistema Desktop de Análise Gráfica & Gestão de Carteira B3
+Copyright (C) 2026 Kami Contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version (SPDX-License-Identifier: GPL-3.0-or-later).
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License (LICENSE) for more details.
+
+================================================================================
+THIRD-PARTY ATTRIBUTIONS & REQUIRED LEGAL NOTICES
+(Preserved pursuant to Apache License 2.0 Section 4(d) and GNU GPLv3 Section 7(b))
+================================================================================
+
+1. TradingView Lightweight Charts™
+   Product Creator: TradingView, Inc. (https://www.tradingview.com/)
+   Copyright (c) 2023-2026 TradingView, Inc.
+   Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+   Financial charting in Kami is powered by TradingView Lightweight Charts™
+   (https://www.tradingview.com/lightweight-charts/).
+   Lightweight Charts™ incorporates portions of:
+   - tslib (https://github.com/Microsoft/tslib), Copyright (c) Microsoft Corporation,
+     licensed under the BSD Zero Clause License (0BSD).
+   - fancy-canvas, Copyright (c) TradingView, Inc., licensed under the MIT License.
+
+2. Tauri Framework, Wry & Tao
+   Copyright (c) 2019-2026 Tauri Programme within The Commons Conservancy
+   Licensed under Apache-2.0 OR MIT.
+
+3. React & React DOM
+   Copyright (c) Meta Platforms, Inc. and affiliates.
+   Licensed under the MIT License.
+
+4. Zustand
+   Copyright (c) 2019 Paul Henschel
+   Licensed under the MIT License.
+
+5. Lucide Icons (lucide-react)
+   Copyright (c) 2022 Lucide Contributors (ISC License).
+   Portions Copyright (c) 2013-2022 Cole Bemis as part of Feather (MIT License).
+
+6. SQLite & Rusqlite
+   - SQLite C engine (libsqlite3): Dedicated to the Public Domain by the SQLite authors.
+   - rusqlite / libsqlite3-sys: Copyright (c) 2014-2026 The rusqlite developers (MIT License).
+
+7. Rust Ecosystem & Networking Crates
+   - tokio: Copyright (c) Tokio Contributors (MIT License).
+   - reqwest / hyper / hyper-rustls: Copyright (c) Sean McArthur & Contributors (MIT / Apache-2.0).
+   - rustls / tokio-rustls: Copyright (c) Joseph Birr-Pixton & Contributors (Apache-2.0 / ISC / MIT).
+   - ring: Copyright (c) Brian Smith & Contributors (Apache-2.0 AND ISC).
+   - webpki-roots: Mozilla CA root certificate bundle data licensed under CDLA-Permissive-2.0.
+   - serde / serde_json: Copyright (c) Erick Tryzelaar & David Tolnay (MIT OR Apache-2.0).
+   - rust_decimal: Copyright (c) Paul Mason (MIT License).
+   - chrono: Copyright (c) Kang Seonghoon & Contributors (MIT OR Apache-2.0).
+   - thiserror / async-trait: Copyright (c) David Tolnay (MIT OR Apache-2.0).
+   - base64: Copyright (c) Alice Maz & Marshall Pierce (MIT OR Apache-2.0).
+
+8. System Dynamic Libraries on Linux (GTK / WebKit2GTK / Libsoup)
+   - Rust bindings (gtk-rs, webkit2gtk-rs): Licensed under the MIT License.
+   - System shared libraries dynamically linked at runtime on Linux
+     (libwebkit2gtk-4.1, libgtk-3, libglib-2.0, libcairo, libpango, libsoup-3.0)
+     are licensed under the GNU Lesser General Public License v2.0 / v2.1 (LGPL-2.1).
+
+See THIRD_PARTY_LICENSES.md for the full license texts of third-party components.
