@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::entities::drawing::ChartDrawing;
-use crate::domain::entities::market::{Candle, CandleInterval, ChartPeriod, CorporateEvent};
+use crate::domain::entities::market::{Candle, CandleInterval, CorporateEvent};
 use crate::domain::error::DomainError;
 use crate::domain::indicators::bollinger::{bollinger_bands, BollingerPoint};
 use crate::domain::indicators::macd::{macd, MacdPoint};
@@ -12,7 +12,7 @@ use crate::domain::indicators::patterns::{detect_patterns, CandlePatternHit};
 use crate::domain::indicators::rsi::rsi;
 use crate::domain::indicators::volume::{calculate_volume_profile, VolumeProfileResult};
 use crate::domain::indicators::IndicatorPoint;
-use crate::domain::services::price_adjuster::build_period_candles;
+use crate::domain::services::price_adjuster::build_interval_candles;
 use crate::ports::repositories::{
     AssetRepository, CandleRepository, CorporateEventRepository, DrawingRepository,
     UpsertDrawingRecord,
@@ -52,7 +52,7 @@ pub struct ChartPayload {
     pub asset_id: i64,
     pub ticker: String,
     pub name: String,
-    pub period: ChartPeriod,
+    pub interval: CandleInterval,
     pub adjusted: bool,
     pub candles: Vec<Candle>,
     pub ema_fast: Vec<IndicatorPoint>,
@@ -87,21 +87,41 @@ impl ChartService {
         }
     }
 
+    fn load_adjusted_candles(
+        &self,
+        asset_id: i64,
+        interval: CandleInterval,
+        events: &[CorporateEvent],
+        adjusted: bool,
+    ) -> Result<Vec<Candle>, DomainError> {
+        let primary = self.candles.list_candles(asset_id, interval)?;
+        let daily_fallback = if primary.is_empty()
+            && matches!(interval, CandleInterval::Weekly | CandleInterval::Monthly)
+        {
+            self.candles.list_candles(asset_id, CandleInterval::Daily)?
+        } else {
+            Vec::new()
+        };
+        Ok(build_interval_candles(
+            interval,
+            &primary,
+            &daily_fallback,
+            events,
+            adjusted,
+        ))
+    }
+
     pub fn get_chart_payload(
         &self,
         asset_id: i64,
-        period: ChartPeriod,
+        interval: CandleInterval,
         adjusted: bool,
         params: Option<IndicatorParams>,
     ) -> Result<ChartPayload, DomainError> {
         let asset = self.assets.get_asset(asset_id)?;
-        let daily = self.candles.list_candles(asset_id, CandleInterval::Daily)?;
-        let weekly = self.candles.list_candles(asset_id, CandleInterval::Weekly)?;
-        let monthly = self.candles.list_candles(asset_id, CandleInterval::Monthly)?;
         let events = self.events.list_events(asset_id)?;
         let cfg = params.unwrap_or_default();
-
-        let candles = build_period_candles(period, &daily, &weekly, &monthly, &events, adjusted);
+        let candles = self.load_adjusted_candles(asset_id, interval, &events, adjusted)?;
 
         let ema_fast = ema(&candles, cfg.ema_fast);
         let ema_slow = ema(&candles, cfg.ema_slow);
@@ -115,7 +135,7 @@ impl ChartService {
             asset_id: asset.id,
             ticker: asset.ticker.to_string(),
             name: asset.name,
-            period,
+            interval,
             adjusted,
             candles,
             ema_fast,
@@ -132,18 +152,15 @@ impl ChartService {
     pub fn get_volume_profile(
         &self,
         asset_id: i64,
-        period: ChartPeriod,
+        interval: CandleInterval,
         adjusted: bool,
         from_ts: Option<i64>,
         to_ts: Option<i64>,
         num_bins: usize,
         use_financial_volume: bool,
     ) -> Result<VolumeProfileResult, DomainError> {
-        let daily = self.candles.list_candles(asset_id, CandleInterval::Daily)?;
-        let weekly = self.candles.list_candles(asset_id, CandleInterval::Weekly)?;
-        let monthly = self.candles.list_candles(asset_id, CandleInterval::Monthly)?;
         let events = self.events.list_events(asset_id)?;
-        let candles = build_period_candles(period, &daily, &weekly, &monthly, &events, adjusted);
+        let candles = self.load_adjusted_candles(asset_id, interval, &events, adjusted)?;
 
         let visible: Vec<Candle> = candles
             .into_iter()
@@ -156,10 +173,10 @@ impl ChartService {
     pub fn list_drawings(
         &self,
         asset_id: i64,
-        period: ChartPeriod,
+        interval: CandleInterval,
         snapshot_id: Option<i64>,
     ) -> Result<Vec<ChartDrawing>, DomainError> {
-        self.drawings.list_drawings(asset_id, period, snapshot_id)
+        self.drawings.list_drawings(asset_id, interval, snapshot_id)
     }
 
     pub fn save_drawing(&self, record: UpsertDrawingRecord) -> Result<ChartDrawing, DomainError> {

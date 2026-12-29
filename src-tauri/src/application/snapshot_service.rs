@@ -64,7 +64,7 @@ impl SnapshotService {
 
         let created = self.snapshots.create_snapshot(&record)?;
         self.drawings
-            .clone_active_to_snapshot(created.asset_id, created.period, created.id)?;
+            .clone_active_to_snapshot(created.asset_id, created.interval, created.id)?;
         Ok(created)
     }
 
@@ -80,7 +80,7 @@ impl SnapshotService {
         let snapshot = self.snapshots.get_snapshot(snapshot_id)?;
         let drawings = self
             .drawings
-            .list_drawings(snapshot.asset_id, snapshot.period, Some(snapshot.id))?;
+            .list_drawings(snapshot.asset_id, snapshot.interval, Some(snapshot.id))?;
         let preview_base64 = match snapshot.preview_image_path.as_deref() {
             Some(path) => self.storage.load_png_base64(path)?,
             None => None,

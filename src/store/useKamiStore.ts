@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
-  ChartPeriod,
+  CandleInterval,
+  ChartRange,
   DrawingToolType,
   IndicatorParams,
   IndicatorVisibility,
@@ -8,6 +9,10 @@ import type {
   SnapshotDetail,
 } from "../types/kami";
 import { kamiApi } from "../api/kamiApi";
+import {
+  resolveIntervalChange,
+  resolveRangeChange,
+} from "../components/chart/geometry";
 
 export type AppTab = "chart" | "portfolio" | "projections" | "snapshots";
 export type IndicatorPreset = "clean" | "trend" | "full";
@@ -90,7 +95,8 @@ interface KamiState {
   activeTab: AppTab;
   portfolio: PortfolioRow[];
   selectedAssetId: number | null;
-  period: ChartPeriod;
+  candleInterval: CandleInterval;
+  chartRange: ChartRange;
   adjusted: boolean;
   activeTool: DrawingToolType | "CURSOR";
   magnetEnabled: boolean;
@@ -103,7 +109,9 @@ interface KamiState {
 
   setActiveTab: (tab: AppTab) => void;
   setSelectedAssetId: (id: number | null) => void;
-  setPeriod: (period: ChartPeriod) => void;
+  setCandleInterval: (interval: CandleInterval) => void;
+  setChartRange: (range: ChartRange) => void;
+  setTimeframeDirect: (interval: CandleInterval, range?: ChartRange) => void;
   setAdjusted: (adjusted: boolean) => void;
   setActiveTool: (tool: DrawingToolType | "CURSOR") => void;
   toggleMagnet: () => void;
@@ -120,7 +128,8 @@ export const useKamiStore = create<KamiState>((set, get) => ({
   activeTab: "chart",
   portfolio: [],
   selectedAssetId: null,
-  period: "1D",
+  candleInterval: "1d",
+  chartRange: "1A",
   adjusted: true,
   activeTool: "CURSOR",
   magnetEnabled: true,
@@ -134,7 +143,34 @@ export const useKamiStore = create<KamiState>((set, get) => ({
   setActiveTab: (activeTab) => set({ activeTab }),
   setSelectedAssetId: (selectedAssetId) =>
     set({ selectedAssetId, overlaySnapshot: null }),
-  setPeriod: (period) => set({ period }),
+  setCandleInterval: (nextInterval) =>
+    set((s) => {
+      const resolved = resolveIntervalChange(nextInterval, s.chartRange);
+      return {
+        candleInterval: resolved.interval,
+        chartRange: resolved.range,
+        ...(resolved.notice ? { syncMessage: resolved.notice } : {}),
+      };
+    }),
+  setChartRange: (nextRange) =>
+    set((s) => {
+      const resolved = resolveRangeChange(nextRange, s.candleInterval);
+      return {
+        candleInterval: resolved.interval,
+        chartRange: resolved.range,
+        ...(resolved.notice ? { syncMessage: resolved.notice } : {}),
+      };
+    }),
+  setTimeframeDirect: (candleInterval, range) =>
+    set((s) => {
+      const resolved = range
+        ? resolveRangeChange(range, candleInterval)
+        : resolveIntervalChange(candleInterval, s.chartRange);
+      return {
+        candleInterval,
+        chartRange: range ?? resolved.range,
+      };
+    }),
   setAdjusted: (adjusted) => set({ adjusted }),
   setActiveTool: (activeTool) => set({ activeTool }),
   toggleMagnet: () => set((s) => ({ magnetEnabled: !s.magnetEnabled })),

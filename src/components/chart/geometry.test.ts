@@ -4,12 +4,16 @@ import {
   DRAWING_THEME_COLORS,
   FIB_MULTICOLOR_VALUE,
   computeFibonacciPrices,
+  computeVisibleLogicalRange,
   distanceToSegment,
   findDrawingAtPoint,
+  formatCandleIntervalLabel,
   formatDrawingToolLabel,
   getContrastTextColor,
   hexToRgba,
   hitTestDrawing,
+  resolveIntervalChange,
+  resolveRangeChange,
   requiredPointsForTool,
   snapPriceToOhlc,
 } from "./geometry";
@@ -29,7 +33,7 @@ function makeDrawing(
   return {
     id,
     asset_id: 1,
-    period: "1D",
+    interval: "1d",
     snapshot_id: null,
     tool_type,
     points,
@@ -203,5 +207,51 @@ describe("chart geometry helpers", () => {
     expect(getContrastTextColor("#ef5350")).toBe("#ffffff");
     expect(getContrastTextColor("#e5e9f0")).toBe("#0f131d");
     expect(getContrastTextColor("#f59e0b")).toBe("#0f131d");
+  });
+
+  it("adapts incompatible candle interval and chart range selections", () => {
+    expect(formatCandleIntervalLabel("1wk")).toBe("1S");
+    expect(formatCandleIntervalLabel("1h")).toBe("1H");
+
+    // Período 1D sobre vela 1d -> adapta vela para 15m
+    const toOneDay = resolveRangeChange("1D", "1d");
+    expect(toOneDay.interval).toBe("15m");
+    expect(toOneDay.range).toBe("1D");
+    expect(toOneDay.notice).toBeTruthy();
+
+    // Período 1D sobre vela 1h -> já é compatível, mantém 1h
+    expect(resolveRangeChange("1D", "1h")).toEqual({
+      interval: "1h",
+      range: "1D",
+      notice: null,
+    });
+
+    // Período 3A/MAX sobre vela intradiária -> adapta vela para 1d
+    expect(resolveRangeChange("3A", "1h").interval).toBe("1d");
+    expect(resolveRangeChange("MAX", "15m").interval).toBe("1d");
+
+    // Vela 15m estando em período 1A -> adapta período para 1W
+    expect(resolveIntervalChange("15m", "1A").range).toBe("1W");
+    // Vela 1h estando em período 3A -> adapta período para 1M
+    expect(resolveIntervalChange("1h", "3A").range).toBe("1M");
+    // Vela 1mo estando em período 1M -> adapta período para MAX
+    expect(resolveIntervalChange("1mo", "1M").range).toBe("MAX");
+  });
+
+  it("computes visible logical range anchored to the latest trading session", () => {
+    const day1Base = Date.UTC(2026, 4, 14, 13, 0, 0) / 1000; // 10:00 BRT
+    const day2Base = Date.UTC(2026, 4, 15, 13, 0, 0) / 1000; // 10:00 BRT
+    const intraday = [
+      ...Array.from({ length: 7 }, (_, i) => ({ timestamp: day1Base + i * 3600 })),
+      ...Array.from({ length: 7 }, (_, i) => ({ timestamp: day2Base + i * 3600 })),
+    ];
+
+    const r1d = computeVisibleLogicalRange(intraday, "1D");
+    expect(r1d).not.toBeNull();
+    // Day 2 starts at index 7 -> logical from = 6.5
+    expect(r1d?.from).toBeCloseTo(6.5);
+
+    const rMax = computeVisibleLogicalRange(intraday, "MAX");
+    expect(rMax?.from).toBe(-0.5);
   });
 });

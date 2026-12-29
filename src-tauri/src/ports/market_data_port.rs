@@ -6,7 +6,10 @@ use crate::domain::ticker::B3Ticker;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FetchRange {
+    SixtyDays,
+    SevenHundredThirtyDays,
     TwoYears,
+    FiveYears,
     TenYears,
     Max,
 }

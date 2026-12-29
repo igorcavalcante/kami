@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::domain::entities::market::ChartPeriod;
+use crate::domain::entities::market::CandleInterval;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -73,7 +73,7 @@ impl Default for DrawingStyle {
 pub struct ChartDrawing {
     pub id: i64,
     pub asset_id: i64,
-    pub period: ChartPeriod,
+    pub interval: CandleInterval,
     pub snapshot_id: Option<i64>,
     pub tool_type: DrawingToolType,
     pub points: Vec<AnchorPoint>,

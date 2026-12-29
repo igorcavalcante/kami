@@ -14,7 +14,7 @@ use crate::application::snapshot_service::SnapshotService;
 use crate::domain::entities::asset::AssetType;
 use crate::domain::entities::drawing::{AnchorPoint, ChartDrawing, DrawingStyle, DrawingToolType};
 use crate::domain::entities::market::{
-    ChartPeriod, CorporateEvent, CorporateEventType, SyncReport,
+    CandleInterval, CorporateEvent, CorporateEventType, SyncReport,
 };
 use crate::domain::entities::portfolio::{PortfolioRow, PortfolioTransaction, TransactionType};
 use crate::domain::entities::projection::{
@@ -74,7 +74,7 @@ pub struct AddTransactionInput {
 #[derive(Debug, Deserialize)]
 pub struct ChartRequest {
     pub asset_id: i64,
-    pub period: ChartPeriod,
+    pub interval: CandleInterval,
     pub adjusted: bool,
     pub params: Option<IndicatorParams>,
 }
@@ -82,7 +82,7 @@ pub struct ChartRequest {
 #[derive(Debug, Deserialize)]
 pub struct VolumeProfileRequest {
     pub asset_id: i64,
-    pub period: ChartPeriod,
+    pub interval: CandleInterval,
     pub adjusted: bool,
     pub from_ts: Option<i64>,
     pub to_ts: Option<i64>,
@@ -94,7 +94,7 @@ pub struct VolumeProfileRequest {
 pub struct UpsertDrawingInput {
     pub id: Option<i64>,
     pub asset_id: i64,
-    pub period: ChartPeriod,
+    pub interval: CandleInterval,
     pub snapshot_id: Option<i64>,
     pub tool_type: DrawingToolType,
     pub points: Vec<AnchorPoint>,
@@ -107,7 +107,7 @@ pub struct UpsertDrawingInput {
 #[derive(Debug, Deserialize)]
 pub struct CreateSnapshotInput {
     pub asset_id: i64,
-    pub period: ChartPeriod,
+    pub interval: CandleInterval,
     pub title: String,
     pub thesis: String,
     pub direction: SnapshotDirection,
@@ -241,6 +241,19 @@ pub async fn sync_asset_data(
 }
 
 #[tauri::command]
+pub async fn sync_asset_interval(
+    state: State<'_, AppState>,
+    asset_id: i64,
+    interval: CandleInterval,
+) -> Result<SyncReport, String> {
+    state
+        .sync
+        .sync_asset_interval(asset_id, interval)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn sync_all_portfolio(state: State<'_, AppState>) -> Result<Vec<SyncReport>, String> {
     state.sync.sync_all().await.map_err(|e| e.to_string())
 }
@@ -252,7 +265,7 @@ pub fn get_chart_payload(
 ) -> Result<ChartPayload, String> {
     state
         .chart
-        .get_chart_payload(req.asset_id, req.period, req.adjusted, req.params)
+        .get_chart_payload(req.asset_id, req.interval, req.adjusted, req.params)
         .map_err(|e| e.to_string())
 }
 
@@ -265,7 +278,7 @@ pub fn get_volume_profile(
         .chart
         .get_volume_profile(
             req.asset_id,
-            req.period,
+            req.interval,
             req.adjusted,
             req.from_ts,
             req.to_ts,
@@ -279,12 +292,12 @@ pub fn get_volume_profile(
 pub fn list_drawings(
     state: State<'_, AppState>,
     asset_id: i64,
-    period: ChartPeriod,
+    interval: CandleInterval,
     snapshot_id: Option<i64>,
 ) -> Result<Vec<ChartDrawing>, String> {
     state
         .chart
-        .list_drawings(asset_id, period, snapshot_id)
+        .list_drawings(asset_id, interval, snapshot_id)
         .map_err(|e| e.to_string())
 }
 
@@ -298,7 +311,7 @@ pub fn save_drawing(
         .save_drawing(UpsertDrawingRecord {
             id: drawing.id,
             asset_id: drawing.asset_id,
-            period: drawing.period,
+            interval: drawing.interval,
             snapshot_id: drawing.snapshot_id,
             tool_type: drawing.tool_type,
             points: drawing.points,
@@ -328,7 +341,7 @@ pub fn create_snapshot(
         .create_snapshot(
             NewSnapshotRecord {
                 asset_id: input.asset_id,
-                period: input.period,
+                interval: input.interval,
                 title: input.title,
                 thesis: input.thesis,
                 direction: input.direction,

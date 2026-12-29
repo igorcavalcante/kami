@@ -11,6 +11,7 @@ import {
   type IChartApi,
   type ISeriesApi,
   type SeriesMarker,
+  type TickMarkType,
   type Time,
 } from "lightweight-charts";
 import {
@@ -38,18 +39,22 @@ import type {
   CandlePatternHit,
   ChartDrawing,
   ChartPayload,
-  ChartPeriod,
   DrawingToolType,
   IndicatorVisibility,
   SnapshotDirection,
 } from "../../types/kami";
 import {
+  CANDLE_INTERVAL_OPTIONS,
+  CHART_RANGE_OPTIONS,
   DRAWING_THEME_COLORS,
   FIB_MULTICOLOR_VALUE,
+  computeVisibleLogicalRange,
   formatBrl,
+  formatCandleIntervalLabel,
   formatCompactVolume,
   formatDrawingToolLabel,
   hexToRgba,
+  isIntradayInterval,
   requiredPointsForTool,
   snapPriceToOhlc,
 } from "./geometry";
@@ -59,13 +64,41 @@ import { VolumeProfilePrimitive } from "./primitives/VolumeProfilePrimitive";
 const MULTICOLOR_SWATCH_BG =
   "conic-gradient(#ef5350, #f59e0b, #26a69a, #2962ff, #ab47bc, #ef5350)";
 
-const PERIODS: Array<{ value: ChartPeriod; label: string }> = [
-  { value: "1D", label: "1D" },
-  { value: "1W", label: "1W" },
-  { value: "1M", label: "1M" },
-  { value: "1A", label: "1A" },
-  { value: "TOTAL", label: "Total" },
-];
+const B3_TIME_FMT = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const B3_DAY_FMT = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  day: "2-digit",
+  month: "2-digit",
+});
+
+const B3_CROSSHAIR_FMT = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  day: "2-digit",
+  month: "2-digit",
+  year: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function formatB3TickMark(time: Time, tickMarkType: TickMarkType): string | null {
+  if (typeof time !== "number") return null;
+  const dt = new Date(time * 1000);
+  // TickMarkType.Time = 3, TimeWithSeconds = 4
+  if (tickMarkType >= 3) return B3_TIME_FMT.format(dt);
+  // TickMarkType.DayOfMonth = 2
+  if (tickMarkType === 2) return B3_DAY_FMT.format(dt);
+  return null;
+}
+
+function formatB3CrosshairTime(time: Time): string {
+  if (typeof time !== "number") return String(time);
+  return B3_CROSSHAIR_FMT.format(new Date(time * 1000));
+}
 
 const TOOL_BUTTONS: Array<{
   tool: DrawingToolType | "CURSOR";
@@ -86,14 +119,16 @@ export const ChartWorkspace: React.FC = () => {
   const {
     selectedAssetId,
     portfolio,
-    period,
+    candleInterval,
+    chartRange,
     adjusted,
     activeTool,
     magnetEnabled,
     indicatorParams,
     indicatorVis,
     overlaySnapshot,
-    setPeriod,
+    setCandleInterval,
+    setChartRange,
     setAdjusted,
     setActiveTool,
     toggleMagnet,
@@ -113,6 +148,7 @@ export const ChartWorkspace: React.FC = () => {
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick", Time> | null>(null);
   const vpPrimitiveRef = useRef<VolumeProfilePrimitive | null>(null);
   const drawPrimitiveRef = useRef<DrawingOverlayPrimitive | null>(null);
+  const autoSyncedKeysRef = useRef<Set<string>>(new Set());
 
   const [payload, setPayload] = useState<ChartPayload | null>(null);
   const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
@@ -147,12 +183,14 @@ export const ChartWorkspace: React.FC = () => {
   const magnetRef = useRef(magnetEnabled);
   const draftRef = useRef(draftPoints);
   const payloadRef = useRef(payload);
+  const chartRangeRef = useRef(chartRange);
   toolRef.current = activeTool;
   magnetRef.current = magnetEnabled;
   draftRef.current = draftPoints;
   payloadRef.current = payload;
+  chartRangeRef.current = chartRange;
 
-  // Carrega payload gráfico + desenhos ao mudar ativo, período, ajuste ou parâmetros
+  // Carrega payload gráfico + desenhos ao mudar ativo, intervalo da vela, ajuste ou parâmetros
   useEffect(() => {
     if (!selectedAssetId) {
       setPayload(null);
@@ -162,38 +200,105 @@ export const ChartWorkspace: React.FC = () => {
     }
     let cancelled = false;
     setLoadingChart(true);
-    Promise.all([
-      kamiApi.getChartPayload({
-        asset_id: selectedAssetId,
-        period,
-        adjusted,
-        params: indicatorParams,
-      }),
-      kamiApi.listDrawings(selectedAssetId, period, null),
-    ])
-      .then(([p, d]) => {
+
+    const loadIntervalData = async () => {
+      try {
+        let [p, d] = await Promise.all([
+          kamiApi.getChartPayload({
+            asset_id: selectedAssetId,
+            interval: candleInterval,
+            adjusted,
+            params: indicatorParams,
+          }),
+          kamiApi.listDrawings(selectedAssetId, candleInterval, null),
+        ]);
+
+        const syncKey = `${selectedAssetId}:${candleInterval}`;
+        if (
+          p.candles.length === 0 &&
+          !autoSyncedKeysRef.current.has(syncKey)
+        ) {
+          autoSyncedKeysRef.current.add(syncKey);
+          try {
+            await kamiApi.syncAssetInterval(selectedAssetId, candleInterval);
+            p = await kamiApi.getChartPayload({
+              asset_id: selectedAssetId,
+              interval: candleInterval,
+              adjusted,
+              params: indicatorParams,
+            });
+          } catch {
+            // Mantém fallback de empty-state caso esteja offline
+          }
+        }
+
         if (cancelled) return;
         setPayload(p);
         setDrawings(d);
         setDraftPoints([]);
         setContextMenu(null);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (!cancelled) setErrorMessage(String(err));
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoadingChart(false);
-      });
+      }
+    };
+
+    loadIntervalData();
 
     return () => {
       cancelled = true;
     };
-  }, [selectedAssetId, period, adjusted, indicatorParams, setErrorMessage]);
+  }, [selectedAssetId, candleInterval, adjusted, indicatorParams, setErrorMessage]);
+
+  // Se o ativo tinha apenas 2 anos diários antigos em cache e o usuário pedir 3A/MAX, expande histórico em background
+  useEffect(() => {
+    if (
+      !selectedAssetId ||
+      candleInterval !== "1d" ||
+      (chartRange !== "3A" && chartRange !== "MAX") ||
+      !payload ||
+      payload.interval !== "1d" ||
+      payload.candles.length < 2
+    ) {
+      return;
+    }
+    const spanSeconds =
+      payload.candles[payload.candles.length - 1].timestamp -
+      payload.candles[0].timestamp;
+    const deepKey = `${selectedAssetId}:1d:max`;
+    if (spanSeconds >= 760 * 86_400 || autoSyncedKeysRef.current.has(deepKey)) {
+      return;
+    }
+    autoSyncedKeysRef.current.add(deepKey);
+    let cancelled = false;
+    kamiApi
+      .syncAssetInterval(selectedAssetId, "1d")
+      .then(() =>
+        kamiApi.getChartPayload({
+          asset_id: selectedAssetId,
+          interval: "1d",
+          adjusted,
+          params: indicatorParams,
+        }),
+      )
+      .then((refreshed) => {
+        if (!cancelled && refreshed.candles.length > payload.candles.length) {
+          setPayload(refreshed);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAssetId, candleInterval, chartRange, payload, adjusted, indicatorParams]);
 
   // Monta e atualiza gráfico TradingView lightweight-charts v5
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !payload || payload.candles.length === 0) return;
+
+    const intraday = isIntradayInterval(payload.interval);
 
     const chart = createChart(el, {
       layout: {
@@ -203,13 +308,23 @@ export const ChartWorkspace: React.FC = () => {
         // Mantido ativo em conformidade com a licença Apache-2.0 do TradingView Lightweight Charts™
         attributionLogo: true,
       },
+      localization: {
+        locale: "pt-BR",
+        ...(intraday ? { timeFormatter: formatB3CrosshairTime } : {}),
+      },
       grid: {
         vertLines: { color: "#1a2030" },
         horzLines: { color: "#1a2030" },
       },
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: { borderColor: "#262d3d" },
-      timeScale: { borderColor: "#262d3d", timeVisible: true, rightOffset: 6 },
+      timeScale: {
+        borderColor: "#262d3d",
+        timeVisible: intraday,
+        secondsVisible: false,
+        rightOffset: 6,
+        ...(intraday ? { tickMarkFormatter: formatB3TickMark } : {}),
+      },
       width: el.clientWidth,
       height: el.clientHeight,
     });
@@ -460,15 +575,13 @@ export const ChartWorkspace: React.FC = () => {
       if (panes[3]) panes[3].setHeight(Math.max(70, Math.floor(totalH * 0.16)));
     }
 
-    // Zoom inicial confortável em 1D / 1W em vez de espremer anos de histórico
-    const nBars = payload.candles.length;
-    const defaultBars =
-      payload.period === "1D" ? 120 : payload.period === "1W" ? 80 : nBars;
-    if (nBars > defaultBars) {
-      chart.timeScale().setVisibleLogicalRange({
-        from: nBars - defaultBars,
-        to: nBars + 5,
-      });
+    // Aplica janela inicial correspondente ao Período Analisado atual
+    const initialLogical = computeVisibleLogicalRange(
+      payload.candles,
+      chartRangeRef.current,
+    );
+    if (initialLogical) {
+      chart.timeScale().setVisibleLogicalRange(initialLogical);
     } else {
       chart.timeScale().fitContent();
     }
@@ -486,7 +599,7 @@ export const ChartWorkspace: React.FC = () => {
       kamiApi
         .getVolumeProfile({
           asset_id: payload.asset_id,
-          period: payload.period,
+          interval: payload.interval,
           adjusted: payload.adjusted,
           from_ts: Number.isFinite(fromTs) ? fromTs : undefined,
           to_ts: Number.isFinite(toTs) ? toTs : undefined,
@@ -537,7 +650,7 @@ export const ChartWorkspace: React.FC = () => {
         kamiApi
           .saveDrawing({
             asset_id: curPayload.asset_id,
-            period: curPayload.period,
+            interval: curPayload.interval,
             snapshot_id: null,
             tool_type: currentTool,
             points: nextPts,
@@ -660,11 +773,25 @@ export const ChartWorkspace: React.FC = () => {
     };
   }, [contextMenu]);
 
+  // Atualiza janela visível instantaneamente ao trocar apenas o Período Analisado
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !payload || payload.candles.length === 0) return;
+    const logical = computeVisibleLogicalRange(payload.candles, chartRange);
+    if (logical) {
+      chart.timeScale().setVisibleLogicalRange(logical);
+    } else {
+      chart.timeScale().fitContent();
+    }
+    setContextMenu(null);
+  }, [chartRange, payload]);
+
   const handleSyncAsset = async () => {
     if (!selectedAssetId) return;
     setSyncing(true);
     setErrorMessage(null);
     try {
+      autoSyncedKeysRef.current.clear();
       const report = await kamiApi.syncAssetData(selectedAssetId, true);
       setSyncMessage(
         `${report.ticker}: ${report.candles_saved} candles e ${report.events_saved} eventos sincronizados.`,
@@ -672,7 +799,7 @@ export const ChartWorkspace: React.FC = () => {
       await refreshPortfolio();
       const refreshed = await kamiApi.getChartPayload({
         asset_id: selectedAssetId,
-        period,
+        interval: candleInterval,
         adjusted,
         params: indicatorParams,
       });
@@ -718,7 +845,7 @@ export const ChartWorkspace: React.FC = () => {
       const saved = await kamiApi.saveDrawing({
         id: drawing.id,
         asset_id: drawing.asset_id,
-        period: drawing.period,
+        interval: drawing.interval,
         snapshot_id: drawing.snapshot_id,
         tool_type: drawing.tool_type,
         points: drawing.points,
@@ -807,7 +934,7 @@ export const ChartWorkspace: React.FC = () => {
     try {
       await kamiApi.createSnapshot({
         asset_id: payload.asset_id,
-        period: payload.period,
+        interval: payload.interval,
         title: snapTitle.trim(),
         thesis: snapThesis.trim(),
         direction: snapDir,
@@ -816,7 +943,11 @@ export const ChartWorkspace: React.FC = () => {
         stop_price: snapStop.trim() ? Number(snapStop.replace(",", ".")) : null,
         visible_from: vr ? Number(vr.from) : null,
         visible_to: vr ? Number(vr.to) : null,
-        indicators_state_json: JSON.stringify({ vis: indicatorVis, params: indicatorParams }),
+        indicators_state_json: JSON.stringify({
+          vis: indicatorVis,
+          params: indicatorParams,
+          range: chartRange,
+        }),
         png_base64: pngBase64,
       });
       setShowSnapModal(false);
@@ -857,13 +988,31 @@ export const ChartWorkspace: React.FC = () => {
             <span className="badge">{activeAsset.asset.asset_type}</span>
           )}
           <div className="divider-v" />
-          {PERIODS.map((p) => (
+          <span className="toolbar-label" title="Intervalo de cada candle (timeframe)">
+            Vela
+          </span>
+          {CANDLE_INTERVAL_OPTIONS.map((opt) => (
             <button
-              key={p.value}
-              className={`period-btn ${period === p.value ? "active" : ""}`}
-              onClick={() => setPeriod(p.value)}
+              key={opt.value}
+              className={`period-btn ${candleInterval === opt.value ? "active" : ""}`}
+              title={opt.title}
+              onClick={() => setCandleInterval(opt.value)}
             >
-              {p.label}
+              {opt.label}
+            </button>
+          ))}
+          <div className="divider-v" />
+          <span className="toolbar-label" title="Janela de tempo analisada">
+            Período
+          </span>
+          {CHART_RANGE_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              className={`period-btn ${chartRange === opt.value ? "active" : ""}`}
+              title={opt.title}
+              onClick={() => setChartRange(opt.value)}
+            >
+              {opt.label}
             </button>
           ))}
           <div className="divider-v" />
@@ -1331,10 +1480,10 @@ export const ChartWorkspace: React.FC = () => {
           {/* Popover de Desenhos Salvos */}
           {showDrawList && (
             <div className="popover">
-              <h4>Desenhos ({period})</h4>
+              <h4>Desenhos ({formatCandleIntervalLabel(candleInterval)})</h4>
               {drawings.length === 0 ? (
                 <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>
-                  Nenhum desenho salvo neste período.
+                  Nenhum desenho salvo neste intervalo de vela.
                 </span>
               ) : (
                 drawings.map((d) => (
@@ -1374,7 +1523,10 @@ export const ChartWorkspace: React.FC = () => {
         <div className="modal-backdrop">
           <div className="modal">
             <div className="modal-header">
-              <h3>Salvar Estudo — {payload.ticker} ({period})</h3>
+              <h3>
+                Salvar Estudo — {payload.ticker} (
+                {formatCandleIntervalLabel(candleInterval)} · {chartRange})
+              </h3>
               <button className="btn-icon" onClick={() => setShowSnapModal(false)}>
                 <X size={16} />
               </button>

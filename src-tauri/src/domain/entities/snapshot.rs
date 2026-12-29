@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::domain::entities::drawing::ChartDrawing;
-use crate::domain::entities::market::ChartPeriod;
+use crate::domain::entities::market::CandleInterval;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -63,7 +63,7 @@ pub struct ChartSnapshot {
     pub id: i64,
     pub asset_id: i64,
     pub ticker: String,
-    pub period: ChartPeriod,
+    pub interval: CandleInterval,
     pub title: String,
     pub thesis: String,
     pub direction: SnapshotDirection,

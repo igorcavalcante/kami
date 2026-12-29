@@ -40,9 +40,23 @@ impl YahooFinanceAdapter {
         format!("{}.SA", ticker.as_str())
     }
 
+    fn yahoo_interval_str(interval: CandleInterval) -> &'static str {
+        match interval {
+            CandleInterval::FifteenMinutes => "15m",
+            // Yahoo Finance v8 usa 60m como intervalo canônico de 1 hora para ativos .SA
+            CandleInterval::OneHour => "60m",
+            CandleInterval::Daily => "1d",
+            CandleInterval::Weekly => "1wk",
+            CandleInterval::Monthly => "1mo",
+        }
+    }
+
     fn range_str(range: FetchRange) -> &'static str {
         match range {
+            FetchRange::SixtyDays => "60d",
+            FetchRange::SevenHundredThirtyDays => "730d",
             FetchRange::TwoYears => "2y",
+            FetchRange::FiveYears => "5y",
             FetchRange::TenYears => "10y",
             FetchRange::Max => "max",
         }
@@ -142,7 +156,7 @@ impl MarketDataPort for YahooFinanceAdapter {
             "{}/v8/finance/chart/{}?interval={}&range={}&events=div%2Csplit",
             self.base_url,
             symbol,
-            interval.as_str(),
+            Self::yahoo_interval_str(interval),
             Self::range_str(range)
         );
 

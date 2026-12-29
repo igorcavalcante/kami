@@ -4,7 +4,7 @@ use rust_decimal::Decimal;
 use crate::domain::entities::asset::{Asset, AssetType};
 use crate::domain::entities::drawing::{ChartDrawing, DrawingStyle, DrawingToolType, AnchorPoint};
 use crate::domain::entities::market::{
-    Candle, CandleInterval, ChartPeriod, CorporateEvent, CorporateEventType, NewCorporateEvent,
+    Candle, CandleInterval, CorporateEvent, CorporateEventType, NewCorporateEvent,
 };
 use crate::domain::entities::portfolio::{PortfolioTransaction, PositionState, TransactionType};
 use crate::domain::entities::projection::ProfitScenario;
@@ -27,7 +27,7 @@ pub struct NewTransactionRecord {
 pub struct UpsertDrawingRecord {
     pub id: Option<i64>,
     pub asset_id: i64,
-    pub period: ChartPeriod,
+    pub interval: CandleInterval,
     pub snapshot_id: Option<i64>,
     pub tool_type: DrawingToolType,
     pub points: Vec<AnchorPoint>,
@@ -40,7 +40,7 @@ pub struct UpsertDrawingRecord {
 #[derive(Debug, Clone)]
 pub struct NewSnapshotRecord {
     pub asset_id: i64,
-    pub period: ChartPeriod,
+    pub interval: CandleInterval,
     pub title: String,
     pub thesis: String,
     pub direction: SnapshotDirection,
@@ -128,14 +128,14 @@ pub trait DrawingRepository: Send + Sync {
     fn list_drawings(
         &self,
         asset_id: i64,
-        period: ChartPeriod,
+        interval: CandleInterval,
         snapshot_id: Option<i64>,
     ) -> Result<Vec<ChartDrawing>, DomainError>;
     fn save_drawing(&self, record: &UpsertDrawingRecord) -> Result<ChartDrawing, DomainError>;
     fn clone_active_to_snapshot(
         &self,
         asset_id: i64,
-        period: ChartPeriod,
+        interval: CandleInterval,
         snapshot_id: i64,
     ) -> Result<usize, DomainError>;
     fn delete_drawing(&self, drawing_id: i64) -> Result<(), DomainError>;

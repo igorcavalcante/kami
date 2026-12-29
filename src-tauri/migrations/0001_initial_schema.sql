@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS positions (
 
 CREATE TABLE IF NOT EXISTS candles (
     asset_id         INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
-    interval         TEXT NOT NULL CHECK (interval IN ('1d', '1wk', '1mo')),
+    interval         TEXT NOT NULL CHECK (interval IN ('5m', '15m', '30m', '1h', '1d', '1wk', '1mo')),
     timestamp        INTEGER NOT NULL,
     open             REAL NOT NULL,
     high             REAL NOT NULL,
@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS corporate_events (
 CREATE TABLE IF NOT EXISTS chart_drawings (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id    INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
-    period      TEXT NOT NULL CHECK (period IN ('1D', '1W', '1M', '1A', 'TOTAL')),
+    period      TEXT NOT NULL CHECK (period IN ('5m', '15m', '30m', '1h', '1d', '1wk', '1mo', '1D', '1W', '1M', '1A', 'TOTAL')),
     snapshot_id INTEGER REFERENCES chart_snapshots(id) ON DELETE CASCADE,
     tool_type   TEXT NOT NULL CHECK (tool_type IN ('HLINE', 'HZONE', 'TRENDLINE', 'RAY', 'CHANNEL', 'FIB_RETRACE', 'FREE_LINE')),
     points_json TEXT NOT NULL,
@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS chart_drawings (
 CREATE TABLE IF NOT EXISTS chart_snapshots (
     id                    INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id              INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
-    period                TEXT NOT NULL CHECK (period IN ('1D', '1W', '1M', '1A', 'TOTAL')),
+    period                TEXT NOT NULL CHECK (period IN ('5m', '15m', '30m', '1h', '1d', '1wk', '1mo', '1D', '1W', '1M', '1A', 'TOTAL')),
     title                 TEXT NOT NULL,
     thesis                TEXT NOT NULL DEFAULT '',
     direction             TEXT NOT NULL DEFAULT 'NEUTRAL' CHECK (direction IN ('BULLISH', 'BEARISH', 'NEUTRAL')),

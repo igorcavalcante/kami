@@ -12,8 +12,8 @@ use crate::adapters::inbound::tauri::{
     delete_transaction, evaluate_snapshot, get_chart_payload, get_portfolio_projections,
     get_snapshot_detail, get_volume_profile, list_corporate_events, list_drawings, list_portfolio,
     list_snapshots, list_transactions, save_drawing, simulate_watchlist_buy, sync_all_portfolio,
-    sync_asset_data, upsert_corporate_event, upsert_profit_scenario, upsert_watchlist_or_baseline,
-    AppState,
+    sync_asset_data, sync_asset_interval, upsert_corporate_event, upsert_profit_scenario,
+    upsert_watchlist_or_baseline, AppState,
 };
 use crate::adapters::outbound::fs::LocalFsSnapshotStorageAdapter;
 use crate::adapters::outbound::sqlite::SqliteStore;
@@ -94,6 +94,7 @@ pub fn run() {
             delete_transaction,
             delete_asset,
             sync_asset_data,
+            sync_asset_interval,
             sync_all_portfolio,
             get_chart_payload,
             get_volume_profile,

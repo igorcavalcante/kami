@@ -9,7 +9,7 @@ use rust_decimal::Decimal;
 use crate::domain::entities::asset::{Asset, AssetType};
 use crate::domain::entities::drawing::{AnchorPoint, ChartDrawing, DrawingStyle, DrawingToolType};
 use crate::domain::entities::market::{
-    Candle, CandleInterval, ChartPeriod, CorporateEvent, CorporateEventType, NewCorporateEvent,
+    Candle, CandleInterval, CorporateEvent, CorporateEventType, NewCorporateEvent,
 };
 use crate::domain::entities::portfolio::{PortfolioTransaction, PositionState, TransactionType};
 use crate::domain::entities::projection::ProfitScenario;
@@ -23,6 +23,7 @@ use crate::ports::repositories::{
 };
 
 const INITIAL_SCHEMA: &str = include_str!("../../../../migrations/0001_initial_schema.sql");
+const MIGRATION_V2: &str = include_str!("../../../../migrations/0002_candle_intervals.sql");
 
 #[derive(Clone)]
 pub struct SqliteStore {
@@ -49,6 +50,40 @@ impl SqliteStore {
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
             .map_err(map_sql)?;
         conn.execute_batch(INITIAL_SCHEMA).map_err(map_sql)?;
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version;", [], |r| r.get(0))
+            .unwrap_or(0);
+        if version < 2 {
+            let candles_sql: String = conn
+                .query_row(
+                    "SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'candles'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or_default();
+            let drawings_sql: String = conn
+                .query_row(
+                    "SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'chart_drawings'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or_default();
+            let needs_rebuild = !candles_sql.contains("'15m'") || !drawings_sql.contains("'15m'");
+            if needs_rebuild {
+                conn.execute_batch("PRAGMA foreign_keys = OFF;")
+                    .map_err(map_sql)?;
+                let mig_res = conn.execute_batch(&format!(
+                    "BEGIN IMMEDIATE;\n{MIGRATION_V2}\nPRAGMA user_version = 2;\nCOMMIT;"
+                ));
+                let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+                mig_res.map_err(map_sql)?;
+            } else {
+                conn.execute_batch("PRAGMA user_version = 2;")
+                    .map_err(map_sql)?;
+            }
+        }
+
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -649,7 +684,7 @@ impl DrawingRepository for SqliteStore {
     fn list_drawings(
         &self,
         asset_id: i64,
-        period: ChartPeriod,
+        interval: CandleInterval,
         snapshot_id: Option<i64>,
     ) -> Result<Vec<ChartDrawing>, DomainError> {
         let conn = self.lock()?;
@@ -666,12 +701,12 @@ impl DrawingRepository for SqliteStore {
         };
         let mut stmt = conn.prepare(sql).map_err(map_sql)?;
         let rows = if let Some(sid) = snapshot_id {
-            stmt.query_map(params![asset_id, period.as_str(), sid], map_drawing_row)
+            stmt.query_map(params![asset_id, interval.as_str(), sid], map_drawing_row)
                 .map_err(map_sql)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(map_sql)?
         } else {
-            stmt.query_map(params![asset_id, period.as_str()], map_drawing_row)
+            stmt.query_map(params![asset_id, interval.as_str()], map_drawing_row)
                 .map_err(map_sql)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(map_sql)?
@@ -712,7 +747,7 @@ impl DrawingRepository for SqliteStore {
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     rec.asset_id,
-                    rec.period.as_str(),
+                    rec.interval.as_str(),
                     rec.snapshot_id,
                     rec.tool_type.as_str(),
                     pts_json,
@@ -739,7 +774,7 @@ impl DrawingRepository for SqliteStore {
     fn clone_active_to_snapshot(
         &self,
         asset_id: i64,
-        period: ChartPeriod,
+        interval: CandleInterval,
         snapshot_id: i64,
     ) -> Result<usize, DomainError> {
         let conn = self.lock()?;
@@ -752,7 +787,7 @@ impl DrawingRepository for SqliteStore {
                     label, visible, 1
              FROM chart_drawings
              WHERE asset_id = ?1 AND period = ?2 AND snapshot_id IS NULL",
-            params![asset_id, period.as_str(), snapshot_id],
+            params![asset_id, interval.as_str(), snapshot_id],
         )
         .map_err(map_sql)
     }
@@ -775,7 +810,7 @@ fn map_drawing_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChartDrawing> {
     Ok(ChartDrawing {
         id: r.get(0)?,
         asset_id: r.get(1)?,
-        period: ChartPeriod::from_db(&period_s),
+        interval: CandleInterval::from_db(&period_s),
         snapshot_id: r.get(3)?,
         tool_type: DrawingToolType::from_db(&tool_s),
         points,
@@ -800,7 +835,7 @@ impl SnapshotRepository for SqliteStore {
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     rec.asset_id,
-                    rec.period.as_str(),
+                    rec.interval.as_str(),
                     rec.title,
                     rec.thesis,
                     rec.direction.as_str(),
@@ -924,7 +959,7 @@ fn map_snapshot_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChartSnapshot> {
         id: r.get(0)?,
         asset_id: r.get(1)?,
         ticker: r.get(2)?,
-        period: ChartPeriod::from_db(&period_s),
+        interval: CandleInterval::from_db(&period_s),
         title: r.get(4)?,
         thesis: r.get(5)?,
         direction: SnapshotDirection::from_db(&dir_s),
@@ -1049,7 +1084,7 @@ mod tests {
             .save_drawing(&UpsertDrawingRecord {
                 id: None,
                 asset_id: asset.id,
-                period: ChartPeriod::OneDay,
+                interval: CandleInterval::Daily,
                 snapshot_id: None,
                 tool_type: DrawingToolType::Hline,
                 points: vec![AnchorPoint { time: 1700000000, price: 36.5 }],
@@ -1064,7 +1099,7 @@ mod tests {
         let snap = store
             .create_snapshot(&NewSnapshotRecord {
                 asset_id: asset.id,
-                period: ChartPeriod::OneDay,
+                interval: CandleInterval::Daily,
                 title: "Rompimento".into(),
                 thesis: "Teste acima da resistência".into(),
                 direction: SnapshotDirection::Bullish,
@@ -1077,7 +1112,102 @@ mod tests {
                 preview_image_path: None,
             })
             .unwrap();
-        assert_eq!(store.clone_active_to_snapshot(asset.id, ChartPeriod::OneDay, snap.id).unwrap(), 1);
-        assert_eq!(store.list_drawings(asset.id, ChartPeriod::OneDay, Some(snap.id)).unwrap().len(), 1);
+        assert_eq!(
+            store
+                .clone_active_to_snapshot(asset.id, CandleInterval::Daily, snap.id)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            store
+                .list_drawings(asset.id, CandleInterval::Daily, Some(snap.id))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn migrates_v1_schema_preserving_data_and_enabling_intraday() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE assets (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 ticker TEXT NOT NULL UNIQUE,
+                 name TEXT NOT NULL DEFAULT '',
+                 asset_type TEXT NOT NULL DEFAULT 'STOCK',
+                 sector TEXT,
+                 currency TEXT NOT NULL DEFAULT 'BRL',
+                 is_active INTEGER NOT NULL DEFAULT 1,
+                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+             );
+             CREATE TABLE candles (
+                 asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                 interval TEXT NOT NULL CHECK (interval IN ('1d', '1wk', '1mo')),
+                 timestamp INTEGER NOT NULL,
+                 open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+                 volume REAL NOT NULL, financial_volume REAL, adj_close REAL,
+                 PRIMARY KEY (asset_id, interval, timestamp)
+             );
+             CREATE TABLE chart_snapshots (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                 period TEXT NOT NULL CHECK (period IN ('1D', '1W', '1M', '1A', 'TOTAL')),
+                 title TEXT NOT NULL, thesis TEXT NOT NULL DEFAULT '',
+                 direction TEXT NOT NULL DEFAULT 'NEUTRAL', ref_price REAL NOT NULL,
+                 target_price REAL, stop_price REAL, visible_from INTEGER, visible_to INTEGER,
+                 indicators_state_json TEXT NOT NULL, outcome_status TEXT NOT NULL DEFAULT 'OPEN',
+                 outcome_price REAL, evaluated_at TEXT, preview_image_path TEXT,
+                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
+             );
+             CREATE TABLE chart_drawings (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                 period TEXT NOT NULL CHECK (period IN ('1D', '1W', '1M', '1A', 'TOTAL')),
+                 snapshot_id INTEGER REFERENCES chart_snapshots(id) ON DELETE CASCADE,
+                 tool_type TEXT NOT NULL CHECK (tool_type IN ('HLINE', 'HZONE', 'TRENDLINE', 'RAY', 'CHANNEL', 'FIB_RETRACE', 'FREE_LINE')),
+                 points_json TEXT NOT NULL, style_json TEXT NOT NULL, label TEXT,
+                 visible INTEGER NOT NULL DEFAULT 1, locked INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+             );
+             INSERT INTO assets (ticker, name) VALUES ('VALE3', 'Vale ON');
+             INSERT INTO candles (asset_id, interval, timestamp, open, high, low, close, volume)
+                 VALUES (1, '1d', 1700000000, 60.0, 62.0, 59.0, 61.5, 1000.0);
+             INSERT INTO chart_snapshots (asset_id, period, title, ref_price, indicators_state_json)
+                 VALUES (1, '1W', 'Estudo Semanal', 61.5, '{}');
+             INSERT INTO chart_drawings (asset_id, period, snapshot_id, tool_type, points_json, style_json)
+                 VALUES (1, '1D', NULL, 'HLINE', '[{\"time\":1700000000,\"price\":60.0}]', '{\"color\":\"#f59e0b\",\"line_width\":2,\"line_style\":\"solid\",\"fill_color\":null,\"show_labels\":true,\"show_extensions\":false}');
+             INSERT INTO chart_drawings (asset_id, period, snapshot_id, tool_type, points_json, style_json)
+                 VALUES (1, '1W', 1, 'HLINE', '[{\"time\":1700000000,\"price\":61.0}]', '{\"color\":\"#2962ff\",\"line_width\":2,\"line_style\":\"solid\",\"fill_color\":null,\"show_labels\":true,\"show_extensions\":false}');",
+        )
+        .unwrap();
+
+        let store = SqliteStore::init(conn).unwrap();
+        assert_eq!(store.list_candles(1, CandleInterval::Daily).unwrap().len(), 1);
+        assert_eq!(store.list_drawings(1, CandleInterval::Daily, None).unwrap().len(), 1);
+        assert_eq!(store.list_drawings(1, CandleInterval::Weekly, Some(1)).unwrap().len(), 1);
+
+        // Confirma que novos candles intradiários (1h e 15m) são aceitos sem erro de CHECK constraint
+        let saved = store
+            .upsert_candles(
+                1,
+                CandleInterval::OneHour,
+                &[Candle {
+                    timestamp: 1700050000,
+                    open: 61.5,
+                    high: 62.0,
+                    low: 61.0,
+                    close: 61.8,
+                    volume: 500.0,
+                    financial_volume: None,
+                    adj_close: None,
+                }],
+            )
+            .unwrap();
+        assert_eq!(saved, 1);
+        assert_eq!(store.list_candles(1, CandleInterval::OneHour).unwrap().len(), 1);
     }
 }

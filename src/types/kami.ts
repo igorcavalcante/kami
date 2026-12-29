@@ -1,6 +1,7 @@
 export type AssetType = "STOCK" | "FII" | "ETF" | "BDR";
 export type TransactionType = "BASELINE" | "BUY" | "SELL";
-export type ChartPeriod = "1D" | "1W" | "1M" | "1A" | "TOTAL";
+export type CandleInterval = "15m" | "1h" | "1d" | "1wk" | "1mo";
+export type ChartRange = "1D" | "1W" | "1M" | "1A" | "3A" | "MAX";
 export type CorporateEventType =
   | "DIVIDEND"
   | "JCP"
@@ -141,7 +142,7 @@ export interface ChartPayload {
   asset_id: number;
   ticker: string;
   name: string;
-  period: ChartPeriod;
+  interval: CandleInterval;
   adjusted: boolean;
   candles: Candle[];
   ema_fast: IndicatorPoint[];
@@ -192,7 +193,7 @@ export interface DrawingStyle {
 export interface ChartDrawing {
   id: number;
   asset_id: number;
-  period: ChartPeriod;
+  interval: CandleInterval;
   snapshot_id: number | null;
   tool_type: DrawingToolType;
   points: AnchorPoint[];
@@ -208,7 +209,7 @@ export interface ChartSnapshot {
   id: number;
   asset_id: number;
   ticker: string;
-  period: ChartPeriod;
+  interval: CandleInterval;
   title: string;
   thesis: string;
   direction: SnapshotDirection;

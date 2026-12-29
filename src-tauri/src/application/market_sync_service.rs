@@ -31,15 +31,75 @@ impl MarketSyncService {
         }
     }
 
+    fn default_range(interval: CandleInterval, full_history: bool) -> FetchRange {
+        match interval {
+            CandleInterval::FifteenMinutes => FetchRange::SixtyDays,
+            CandleInterval::OneHour => FetchRange::SevenHundredThirtyDays,
+            CandleInterval::Daily => {
+                if full_history {
+                    FetchRange::Max
+                } else {
+                    FetchRange::FiveYears
+                }
+            }
+            CandleInterval::Weekly | CandleInterval::Monthly => FetchRange::Max,
+        }
+    }
+
+    pub async fn sync_asset_interval(
+        &self,
+        asset_id: i64,
+        interval: CandleInterval,
+    ) -> Result<SyncReport, DomainError> {
+        let asset = self.assets.get_asset(asset_id)?;
+        let range = Self::default_range(interval, true);
+        let payload = self
+            .provider
+            .fetch_series(&asset.ticker, interval, range)
+            .await?;
+
+        if let Some(ref new_name) = payload.name {
+            if !new_name.trim().is_empty() && asset.name == asset.ticker.as_str() {
+                let _ = self.assets.upsert_asset(
+                    &asset.ticker,
+                    new_name,
+                    asset.asset_type,
+                    asset.sector.as_deref(),
+                );
+            }
+        }
+
+        let candles_saved = self
+            .candles
+            .upsert_candles(asset.id, interval, &payload.candles)?;
+        let mut events_saved = 0usize;
+        if matches!(interval, CandleInterval::Daily | CandleInterval::Monthly)
+            && !payload.events.is_empty()
+        {
+            events_saved = self
+                .events
+                .upsert_provider_events(asset.id, &payload.events)?;
+            self.portfolio_service.recalculate_position(asset.id)?;
+        }
+
+        Ok(SyncReport {
+            asset_id: asset.id,
+            ticker: asset.ticker.to_string(),
+            candles_saved,
+            events_saved,
+            status: format!(
+                "Sincronizado {} via {}",
+                interval.as_str(),
+                self.provider.provider_name()
+            ),
+        })
+    }
+
     pub async fn sync_asset(&self, asset_id: i64, full_history: bool) -> Result<SyncReport, DomainError> {
         let asset = self.assets.get_asset(asset_id)?;
         let mut candles_saved = 0usize;
         let mut events_saved = 0usize;
-        let daily_range = if full_history {
-            FetchRange::TenYears
-        } else {
-            FetchRange::TwoYears
-        };
+        let daily_range = Self::default_range(CandleInterval::Daily, full_history);
 
         // 1. Série diária + splits e proventos
         let daily_payload = self
@@ -64,10 +124,10 @@ impl MarketSyncService {
             .events
             .upsert_provider_events(asset.id, &daily_payload.events)?;
 
-        // 2. Série semanal (1W)
+        // 2. Série semanal máxima (1wk)
         if let Ok(weekly) = self
             .provider
-            .fetch_series(&asset.ticker, CandleInterval::Weekly, FetchRange::TenYears)
+            .fetch_series(&asset.ticker, CandleInterval::Weekly, FetchRange::Max)
             .await
         {
             candles_saved += self
@@ -75,7 +135,7 @@ impl MarketSyncService {
                 .upsert_candles(asset.id, CandleInterval::Weekly, &weekly.candles)?;
         }
 
-        // 3. Série mensal máxima (1M, 1A e Total)
+        // 3. Série mensal máxima (1mo)
         if let Ok(monthly) = self
             .provider
             .fetch_series(&asset.ticker, CandleInterval::Monthly, FetchRange::Max)
@@ -89,7 +149,39 @@ impl MarketSyncService {
                 .upsert_provider_events(asset.id, &monthly.events)?;
         }
 
-        // 4. Recalcula posição de forma idempotente aplicando splits/proventos
+        // 4. Em sync completo do ativo, atualiza também séries intradiárias (1h e 15m)
+        if full_history {
+            if let Ok(hourly) = self
+                .provider
+                .fetch_series(
+                    &asset.ticker,
+                    CandleInterval::OneHour,
+                    FetchRange::SevenHundredThirtyDays,
+                )
+                .await
+            {
+                candles_saved += self
+                    .candles
+                    .upsert_candles(asset.id, CandleInterval::OneHour, &hourly.candles)?;
+            }
+            if let Ok(m15) = self
+                .provider
+                .fetch_series(
+                    &asset.ticker,
+                    CandleInterval::FifteenMinutes,
+                    FetchRange::SixtyDays,
+                )
+                .await
+            {
+                candles_saved += self.candles.upsert_candles(
+                    asset.id,
+                    CandleInterval::FifteenMinutes,
+                    &m15.candles,
+                )?;
+            }
+        }
+
+        // 5. Recalcula posição de forma idempotente aplicando splits/proventos
         self.portfolio_service.recalculate_position(asset.id)?;
 
         Ok(SyncReport {

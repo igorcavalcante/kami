@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use rust_decimal::prelude::ToPrimitive;
 
-use crate::domain::entities::market::{Candle, ChartPeriod, CorporateEvent};
+use crate::domain::entities::market::{Candle, CandleInterval, CorporateEvent};
 
 /// Ajusta velas OHLCV por splits e proventos preservando o formato relativo das velas
 /// (mantendo padrões de candle íntegros e evitando gaps artificiais em data-ex).
@@ -72,7 +72,46 @@ pub fn adjust_candles(
         .collect()
 }
 
-/// Agrega candles mensais ou diários em velas anuais (`1A` — uma barra por ano civil).
+/// Agrega candles diários em velas semanais (segunda a domingo ISO) como fallback quando `1wk` estiver vazio.
+pub fn aggregate_to_weekly(candles: &[Candle]) -> Vec<Candle> {
+    let mut by_week: BTreeMap<(i32, u32), Vec<&Candle>> = BTreeMap::new();
+    for c in candles {
+        if let Some(dt) = DateTime::<Utc>::from_timestamp(c.timestamp, 0) {
+            let iso = dt.iso_week();
+            by_week.entry((iso.year(), iso.week())).or_default().push(c);
+        }
+    }
+
+    by_week
+        .into_iter()
+        .filter_map(|(_, group)| aggregate_group(&group, group.first()?.timestamp))
+        .collect()
+}
+
+/// Agrega candles diários em velas mensais (1º dia do mês UTC) como fallback quando `1mo` estiver vazio.
+pub fn aggregate_to_monthly(candles: &[Candle]) -> Vec<Candle> {
+    let mut by_month: BTreeMap<(i32, u32), Vec<&Candle>> = BTreeMap::new();
+    for c in candles {
+        if let Some(dt) = DateTime::<Utc>::from_timestamp(c.timestamp, 0) {
+            by_month.entry((dt.year(), dt.month())).or_default().push(c);
+        }
+    }
+
+    by_month
+        .into_iter()
+        .filter_map(|((year, month), group)| {
+            let first_ts = group.first()?.timestamp;
+            let ts = Utc
+                .with_ymd_and_hms(year, month, 1, 0, 0, 0)
+                .single()
+                .map(|dt| dt.timestamp())
+                .unwrap_or(first_ts);
+            aggregate_group(&group, ts)
+        })
+        .collect()
+}
+
+/// Agrega candles mensais ou diários em velas anuais (uma barra por ano civil).
 pub fn aggregate_to_yearly(candles: &[Candle]) -> Vec<Candle> {
     let mut by_year: BTreeMap<i32, Vec<&Candle>> = BTreeMap::new();
     for c in candles {
@@ -84,74 +123,61 @@ pub fn aggregate_to_yearly(candles: &[Candle]) -> Vec<Candle> {
     by_year
         .into_iter()
         .filter_map(|(year, group)| {
-            let first = group.first()?;
-            let last = group.last()?;
-            let high = group.iter().map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
-            let low = group.iter().map(|c| c.low).fold(f64::INFINITY, f64::min);
-            let volume: f64 = group.iter().map(|c| c.volume).sum();
-            let fin_vol: f64 = group.iter().map(|c| c.effective_financial_volume()).sum();
+            let first_ts = group.first()?.timestamp;
             let ts = Utc
                 .with_ymd_and_hms(year, 1, 1, 0, 0, 0)
                 .single()
                 .map(|dt| dt.timestamp())
-                .unwrap_or(first.timestamp);
-
-            Some(Candle {
-                timestamp: ts,
-                open: first.open,
-                high,
-                low,
-                close: last.close,
-                volume,
-                financial_volume: Some(fin_vol),
-                adj_close: last.adj_close,
-            })
+                .unwrap_or(first_ts);
+            aggregate_group(&group, ts)
         })
         .collect()
 }
 
-/// Seleciona a fonte de candles ideal e aplica agregação conforme o período solicitado.
-pub fn build_period_candles(
-    period: ChartPeriod,
-    daily: &[Candle],
-    weekly: &[Candle],
-    monthly: &[Candle],
+fn aggregate_group(group: &[&Candle], timestamp: i64) -> Option<Candle> {
+    let first = group.first()?;
+    let last = group.last()?;
+    let high = group.iter().map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
+    let low = group.iter().map(|c| c.low).fold(f64::INFINITY, f64::min);
+    let volume: f64 = group.iter().map(|c| c.volume).sum();
+    let fin_vol: f64 = group.iter().map(|c| c.effective_financial_volume()).sum();
+
+    Some(Candle {
+        timestamp,
+        open: first.open,
+        high,
+        low,
+        close: last.close,
+        volume,
+        financial_volume: Some(fin_vol),
+        adj_close: last.adj_close,
+    })
+}
+
+/// Seleciona e ajusta os candles do intervalo solicitado, usando agregação sobre a série diária
+/// como fallback caso `1wk` ou `1mo` ainda não tenham sido sincronizados separadamente.
+pub fn build_interval_candles(
+    interval: CandleInterval,
+    interval_candles: &[Candle],
+    daily_fallback: &[Candle],
     events: &[CorporateEvent],
     adjusted: bool,
 ) -> Vec<Candle> {
-    let raw = match period {
-        ChartPeriod::OneDay => daily.to_vec(),
-        ChartPeriod::OneWeek => {
-            if !weekly.is_empty() {
-                weekly.to_vec()
-            } else {
-                daily.to_vec()
-            }
-        }
-        ChartPeriod::OneMonth => {
-            if !monthly.is_empty() {
-                monthly.to_vec()
-            } else {
-                daily.to_vec()
-            }
-        }
-        ChartPeriod::OneYear => {
-            let source = if !monthly.is_empty() { monthly } else { daily };
-            let adj_src = adjust_candles(source, events, adjusted);
-            return aggregate_to_yearly(&adj_src);
-        }
-        ChartPeriod::Total => {
-            if !monthly.is_empty() {
-                monthly.to_vec()
-            } else if !weekly.is_empty() {
-                weekly.to_vec()
-            } else {
-                daily.to_vec()
-            }
-        }
-    };
+    if !interval_candles.is_empty() {
+        return adjust_candles(interval_candles, events, adjusted);
+    }
 
-    adjust_candles(&raw, events, adjusted)
+    match interval {
+        CandleInterval::Weekly if !daily_fallback.is_empty() => {
+            let adj_daily = adjust_candles(daily_fallback, events, adjusted);
+            aggregate_to_weekly(&adj_daily)
+        }
+        CandleInterval::Monthly if !daily_fallback.is_empty() => {
+            let adj_daily = adjust_candles(daily_fallback, events, adjusted);
+            aggregate_to_monthly(&adj_daily)
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn round4(v: f64) -> f64 {

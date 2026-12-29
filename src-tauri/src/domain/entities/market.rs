@@ -5,43 +5,11 @@ use serde::{Deserialize, Serialize};
 use crate::domain::ticker::B3Ticker;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ChartPeriod {
-    #[serde(rename = "1D")]
-    OneDay,
-    #[serde(rename = "1W")]
-    OneWeek,
-    #[serde(rename = "1M")]
-    OneMonth,
-    #[serde(rename = "1A")]
-    OneYear,
-    #[serde(rename = "TOTAL")]
-    Total,
-}
-
-impl ChartPeriod {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::OneDay => "1D",
-            Self::OneWeek => "1W",
-            Self::OneMonth => "1M",
-            Self::OneYear => "1A",
-            Self::Total => "TOTAL",
-        }
-    }
-
-    pub fn from_db(s: &str) -> Self {
-        match s {
-            "1W" => Self::OneWeek,
-            "1M" => Self::OneMonth,
-            "1A" => Self::OneYear,
-            "TOTAL" => Self::Total,
-            _ => Self::OneDay,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CandleInterval {
+    #[serde(rename = "15m")]
+    FifteenMinutes,
+    #[serde(rename = "1h")]
+    OneHour,
     #[serde(rename = "1d")]
     Daily,
     #[serde(rename = "1wk")]
@@ -53,6 +21,8 @@ pub enum CandleInterval {
 impl CandleInterval {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::FifteenMinutes => "15m",
+            Self::OneHour => "1h",
             Self::Daily => "1d",
             Self::Weekly => "1wk",
             Self::Monthly => "1mo",
@@ -61,8 +31,10 @@ impl CandleInterval {
 
     pub fn from_db(s: &str) -> Self {
         match s {
-            "1wk" => Self::Weekly,
-            "1mo" => Self::Monthly,
+            "15m" => Self::FifteenMinutes,
+            "1h" | "60m" => Self::OneHour,
+            "1wk" | "1W" => Self::Weekly,
+            "1mo" | "1M" | "1A" | "TOTAL" => Self::Monthly,
             _ => Self::Daily,
         }
     }

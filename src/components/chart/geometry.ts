@@ -1,4 +1,10 @@
-import type { Candle, ChartDrawing, DrawingToolType } from "../../types/kami";
+import type {
+  Candle,
+  CandleInterval,
+  ChartDrawing,
+  ChartRange,
+  DrawingToolType,
+} from "../../types/kami";
 
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] as const;
 export const FIB_EXTENSIONS = [1.272, 1.618] as const;
@@ -63,6 +69,205 @@ export const DRAWING_TOOL_LABELS: Record<DrawingToolType, string> = {
 
 export function formatDrawingToolLabel(tool: DrawingToolType): string {
   return DRAWING_TOOL_LABELS[tool] ?? tool;
+}
+
+export const CANDLE_INTERVAL_OPTIONS: ReadonlyArray<{
+  value: CandleInterval;
+  label: string;
+  title: string;
+}> = [
+  { value: "15m", label: "15m", title: "Candles de 15 minutos (até 60 dias)" },
+  { value: "1h", label: "1H", title: "Candles de 1 hora (até 2 anos)" },
+  { value: "1d", label: "1D", title: "Candles diários (1 dia)" },
+  { value: "1wk", label: "1S", title: "Candles semanais (1 semana)" },
+  { value: "1mo", label: "1M", title: "Candles mensais (1 mês)" },
+];
+
+export const CHART_RANGE_OPTIONS: ReadonlyArray<{
+  value: ChartRange;
+  label: string;
+  title: string;
+}> = [
+  { value: "1D", label: "1D", title: "Período analisado: 1 dia (último pregão)" },
+  { value: "1W", label: "1S", title: "Período analisado: 1 semana" },
+  { value: "1M", label: "1M", title: "Período analisado: 1 mês" },
+  { value: "1A", label: "1A", title: "Período analisado: 1 ano" },
+  { value: "3A", label: "3A", title: "Período analisado: 3 anos" },
+  { value: "MAX", label: "Máx", title: "Período analisado: histórico máximo" },
+];
+
+export function formatCandleIntervalLabel(interval: CandleInterval): string {
+  const found = CANDLE_INTERVAL_OPTIONS.find((o) => o.value === interval);
+  return found ? found.label : interval;
+}
+
+export function isIntradayInterval(interval: CandleInterval): boolean {
+  return interval === "15m" || interval === "1h";
+}
+
+export function isIntervalRangeCompatible(
+  interval: CandleInterval,
+  range: ChartRange,
+): boolean {
+  switch (range) {
+    case "1D":
+      return interval === "15m" || interval === "1h";
+    case "1W":
+      return interval === "15m" || interval === "1h" || interval === "1d";
+    case "1M":
+      return (
+        interval === "15m" ||
+        interval === "1h" ||
+        interval === "1d" ||
+        interval === "1wk"
+      );
+    case "1A":
+      return (
+        interval === "1h" ||
+        interval === "1d" ||
+        interval === "1wk" ||
+        interval === "1mo"
+      );
+    case "3A":
+    case "MAX":
+      return interval === "1d" || interval === "1wk" || interval === "1mo";
+  }
+}
+
+export function resolveRangeChange(
+  nextRange: ChartRange,
+  currentInterval: CandleInterval,
+): { interval: CandleInterval; range: ChartRange; notice: string | null } {
+  if (isIntervalRangeCompatible(currentInterval, nextRange)) {
+    return { interval: currentInterval, range: nextRange, notice: null };
+  }
+  switch (nextRange) {
+    case "1D":
+      return {
+        interval: "15m",
+        range: nextRange,
+        notice: "Vela ajustada para 15m para visualizar o período de 1 Dia.",
+      };
+    case "1W":
+      return {
+        interval: "1h",
+        range: nextRange,
+        notice: "Vela ajustada para 1H para visualizar o período de 1 Semana.",
+      };
+    case "1M":
+      return {
+        interval: "1d",
+        range: nextRange,
+        notice: "Vela ajustada para 1D para visualizar o período de 1 Mês.",
+      };
+    case "1A":
+      return {
+        interval: "1h",
+        range: nextRange,
+        notice: "Vela ajustada para 1H (limite de 60 dias do Yahoo para 15m).",
+      };
+    case "3A":
+    case "MAX":
+      return {
+        interval: "1d",
+        range: nextRange,
+        notice:
+          "Vela ajustada para 1D (limite histórico intradiário do Yahoo Finance).",
+      };
+  }
+}
+
+export function resolveIntervalChange(
+  nextInterval: CandleInterval,
+  currentRange: ChartRange,
+): { interval: CandleInterval; range: ChartRange; notice: string | null } {
+  if (isIntervalRangeCompatible(nextInterval, currentRange)) {
+    return { interval: nextInterval, range: currentRange, notice: null };
+  }
+  switch (nextInterval) {
+    case "15m":
+      return {
+        interval: nextInterval,
+        range: "1W",
+        notice: "Período ajustado para 1S (limite de 60 dias para velas de 15m).",
+      };
+    case "1h":
+      return {
+        interval: nextInterval,
+        range: "1M",
+        notice: "Período ajustado para 1M (limite de 2 anos para velas de 1H).",
+      };
+    case "1d":
+      return {
+        interval: nextInterval,
+        range: "1A",
+        notice: "Período ajustado para 1A para velas diárias.",
+      };
+    case "1wk":
+      return {
+        interval: nextInterval,
+        range: "1A",
+        notice: "Período ajustado para 1A para velas semanais.",
+      };
+    case "1mo":
+      return {
+        interval: nextInterval,
+        range: "MAX",
+        notice: "Período ajustado para Máx para velas mensais.",
+      };
+  }
+}
+
+export function computeVisibleLogicalRange(
+  candles: readonly Pick<Candle, "timestamp">[],
+  range: ChartRange,
+): { from: number; to: number } | null {
+  const n = candles.length;
+  if (n === 0) return null;
+
+  const defaultRightPad = Math.min(6, Math.max(2, Math.round(n * 0.03)));
+  if (range === "MAX") {
+    return { from: -0.5, to: n - 1 + defaultRightPad };
+  }
+
+  const lastTs = candles[n - 1].timestamp;
+  const B3_OFFSET_SEC = 3 * 3600; // America/Sao_Paulo (UTC-3)
+  const DAY_SEC = 86_400;
+
+  if (range === "1D") {
+    const targetDay = Math.floor((lastTs - B3_OFFSET_SEC) / DAY_SEC);
+    let startIdx = n - 1;
+    while (
+      startIdx > 0 &&
+      Math.floor((candles[startIdx - 1].timestamp - B3_OFFSET_SEC) / DAY_SEC) ===
+        targetDay
+    ) {
+      startIdx -= 1;
+    }
+    if (n - startIdx < 4) {
+      startIdx = Math.min(startIdx, Math.max(0, n - 8));
+    }
+    return { from: Math.max(-0.5, startIdx - 0.5), to: n - 1 + 3 };
+  }
+
+  const windowSeconds =
+    range === "1W"
+      ? 7 * DAY_SEC
+      : range === "1M"
+        ? 31 * DAY_SEC
+        : range === "1A"
+          ? 366 * DAY_SEC
+          : 3 * 365 * DAY_SEC + DAY_SEC;
+
+  const cutoff = lastTs - windowSeconds;
+  let startIdx = candles.findIndex((c) => c.timestamp >= cutoff);
+  if (startIdx < 0) startIdx = 0;
+  if (startIdx === n - 1 && n > 1) {
+    startIdx = Math.max(0, n - 2);
+  }
+  const visibleBars = n - startIdx;
+  const rightPad = Math.min(6, Math.max(2, Math.round(visibleBars * 0.04)));
+  return { from: Math.max(-0.5, startIdx - 0.5), to: n - 1 + rightPad };
 }
 
 export function requiredPointsForTool(tool: DrawingToolType): number {

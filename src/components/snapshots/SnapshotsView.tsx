@@ -4,16 +4,26 @@ import { CheckCircle2, Eye, Layers, Trash2, X } from "lucide-react";
 import { kamiApi } from "../../api/kamiApi";
 import { useKamiStore } from "../../store/useKamiStore";
 import type {
+  ChartRange,
   ChartSnapshot,
   SnapshotDetail,
   SnapshotEvaluation,
   SnapshotStatus,
 } from "../../types/kami";
-import { formatBrl, formatPct } from "../chart/geometry";
+import {
+  formatBrl,
+  formatCandleIntervalLabel,
+  formatPct,
+} from "../chart/geometry";
 
 export const SnapshotsView: React.FC = () => {
-  const { setActiveTab, setSelectedAssetId, setPeriod, setOverlaySnapshot, setErrorMessage } =
-    useKamiStore();
+  const {
+    setActiveTab,
+    setSelectedAssetId,
+    setTimeframeDirect,
+    setOverlaySnapshot,
+    setErrorMessage,
+  } = useKamiStore();
 
   const [snapshots, setSnapshots] = useState<ChartSnapshot[]>([]);
   const [filterStatus, setFilterStatus] = useState<SnapshotStatus | "ALL">("ALL");
@@ -67,8 +77,17 @@ export const SnapshotsView: React.FC = () => {
   const handleOverlayOnChart = async (snap: ChartSnapshot) => {
     try {
       const d = await kamiApi.getSnapshotDetail(snap.id);
+      let savedRange: ChartRange | undefined;
+      try {
+        const parsed = JSON.parse(snap.indicators_state_json) as {
+          range?: ChartRange;
+        };
+        if (parsed && parsed.range) savedRange = parsed.range;
+      } catch {
+        savedRange = undefined;
+      }
       setSelectedAssetId(snap.asset_id);
-      setPeriod(snap.period);
+      setTimeframeDirect(snap.interval, savedRange);
       setOverlaySnapshot(d);
       setActiveTab("chart");
     } catch (err) {
@@ -164,7 +183,9 @@ export const SnapshotsView: React.FC = () => {
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                   <span className="ticker">{s.ticker}</span>
-                  <span className="badge">{s.period}</span>
+                  <span className="badge">
+                    {formatCandleIntervalLabel(s.interval)}
+                  </span>
                 </div>
                 <span
                   className={`badge ${

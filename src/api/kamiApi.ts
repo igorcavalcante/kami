@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AssetType,
+  CandleInterval,
   ChartDrawing,
   ChartPayload,
-  ChartPeriod,
   ChartSnapshot,
   CorporateEvent,
   CorporateEventType,
@@ -59,18 +59,21 @@ export const kamiApi = {
   syncAssetData: (assetId: number, fullHistory = false) =>
     invoke<SyncReport>("sync_asset_data", { assetId, fullHistory }),
 
+  syncAssetInterval: (assetId: number, interval: CandleInterval) =>
+    invoke<SyncReport>("sync_asset_interval", { assetId, interval }),
+
   syncAllPortfolio: () => invoke<SyncReport[]>("sync_all_portfolio"),
 
   getChartPayload: (req: {
     asset_id: number;
-    period: ChartPeriod;
+    interval: CandleInterval;
     adjusted: boolean;
     params?: IndicatorParams;
   }) => invoke<ChartPayload>("get_chart_payload", { req }),
 
   getVolumeProfile: (req: {
     asset_id: number;
-    period: ChartPeriod;
+    interval: CandleInterval;
     adjusted: boolean;
     from_ts?: number;
     to_ts?: number;
@@ -78,17 +81,21 @@ export const kamiApi = {
     use_financial_volume: boolean;
   }) => invoke<VolumeProfileResult>("get_volume_profile", { req }),
 
-  listDrawings: (assetId: number, period: ChartPeriod, snapshotId?: number | null) =>
+  listDrawings: (
+    assetId: number,
+    interval: CandleInterval,
+    snapshotId?: number | null,
+  ) =>
     invoke<ChartDrawing[]>("list_drawings", {
       assetId,
-      period,
+      interval,
       snapshotId: snapshotId ?? null,
     }),
 
   saveDrawing: (drawing: {
     id?: number | null;
     asset_id: number;
-    period: ChartPeriod;
+    interval: CandleInterval;
     snapshot_id?: number | null;
     tool_type: DrawingToolType;
     points: AnchorPoint[];
@@ -103,7 +110,7 @@ export const kamiApi = {
 
   createSnapshot: (input: {
     asset_id: number;
-    period: ChartPeriod;
+    interval: CandleInterval;
     title: string;
     thesis: string;
     direction: SnapshotDirection;
