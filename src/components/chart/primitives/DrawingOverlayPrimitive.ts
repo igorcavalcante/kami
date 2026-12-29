@@ -15,8 +15,11 @@ import type {
   DrawingToolType,
 } from "../../../types/kami";
 import {
+  FIB_MULTICOLOR_VALUE,
   computeFibonacciPrices,
   findDrawingAtPoint,
+  getContrastTextColor,
+  hexToRgba,
   type DrawingHitResult,
 } from "../geometry";
 
@@ -60,8 +63,14 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
       ) => {
         if (!d.visible || d.points.length === 0) return;
 
+        const baseColor =
+          d.style.color && d.style.color !== FIB_MULTICOLOR_VALUE
+            ? d.style.color
+            : "#2962ff";
+        const strokeColor = opts.isOverlay ? "#f59e0b" : baseColor;
+
         ctx.save();
-        ctx.strokeStyle = opts.isOverlay ? "#f59e0b" : d.style.color || "#2962ff";
+        ctx.strokeStyle = strokeColor;
         ctx.lineWidth = opts.selected ? d.style.line_width + 1 : d.style.line_width || 2;
         if (d.style.line_style === "dashed" || opts.isOverlay) {
           ctx.setLineDash([6, 4]);
@@ -86,9 +95,10 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
               const txt = `${d.label ? `${d.label} ` : ""}R$ ${p0.price.toFixed(2)}`;
               ctx.font = "bold 10px monospace";
               const tw = ctx.measureText(txt).width + 8;
-              ctx.fillStyle = opts.isOverlay ? "rgba(245, 158, 11, 0.9)" : d.style.color;
+              const badgeColor = opts.isOverlay ? "#f59e0b" : baseColor;
+              ctx.fillStyle = opts.isOverlay ? "rgba(245, 158, 11, 0.9)" : badgeColor;
               ctx.fillRect(8, y - 16, tw, 15);
-              ctx.fillStyle = "#fff";
+              ctx.fillStyle = getContrastTextColor(badgeColor);
               ctx.fillText(txt, 12, y - 5);
             }
             break;
@@ -103,7 +113,7 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             const h = Math.max(2, Math.abs(y1 - y0));
             ctx.fillStyle = opts.isOverlay
               ? "rgba(245, 158, 11, 0.14)"
-              : d.style.fill_color || "rgba(41, 98, 255, 0.14)";
+              : d.style.fill_color || hexToRgba(baseColor, 0.14);
             ctx.fillRect(0, top, mediaSize.width, h);
             ctx.beginPath();
             ctx.moveTo(0, top);
@@ -126,8 +136,8 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             ctx.moveTo(x0, y0);
             ctx.lineTo(x1, y1);
             ctx.stroke();
-            this.drawAnchor(ctx, x0, y0, opts.selected);
-            this.drawAnchor(ctx, x1, y1, opts.selected);
+            this.drawAnchor(ctx, x0, y0, strokeColor, opts.selected);
+            this.drawAnchor(ctx, x1, y1, strokeColor, opts.selected);
             break;
           }
 
@@ -147,8 +157,8 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             ctx.moveTo(x0, y0);
             ctx.lineTo(ex, ey);
             ctx.stroke();
-            this.drawAnchor(ctx, x0, y0, opts.selected);
-            this.drawAnchor(ctx, x1, y1, opts.selected);
+            this.drawAnchor(ctx, x0, y0, strokeColor, opts.selected);
+            this.drawAnchor(ctx, x1, y1, strokeColor, opts.selected);
             break;
           }
 
@@ -168,7 +178,7 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             // Preenchimento translúcido do canal
             ctx.fillStyle = opts.isOverlay
               ? "rgba(245, 158, 11, 0.10)"
-              : d.style.fill_color || "rgba(41, 98, 255, 0.10)";
+              : d.style.fill_color || hexToRgba(baseColor, 0.1);
             ctx.beginPath();
             ctx.moveTo(x0, y0);
             ctx.lineTo(x1, y1);
@@ -195,9 +205,9 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             ctx.stroke();
             ctx.restore();
 
-            this.drawAnchor(ctx, x0, y0, opts.selected);
-            this.drawAnchor(ctx, x1, y1, opts.selected);
-            this.drawAnchor(ctx, x2, y2, opts.selected);
+            this.drawAnchor(ctx, x0, y0, strokeColor, opts.selected);
+            this.drawAnchor(ctx, x1, y1, strokeColor, opts.selected);
+            this.drawAnchor(ctx, x2, y2, strokeColor, opts.selected);
             break;
           }
 
@@ -223,13 +233,22 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
               "#42a5f5",
               "#66bb6a",
             ];
+            const useSingleColor =
+              opts.isOverlay ||
+              Boolean(d.style.color && d.style.color !== FIB_MULTICOLOR_VALUE);
 
             levels.forEach((lvl, idx) => {
               const y = toY(lvl.price);
               if (y === null) return;
-              const col = colors[idx % colors.length];
+              const col = opts.isOverlay
+                ? "#f59e0b"
+                : useSingleColor
+                  ? baseColor
+                  : colors[idx % colors.length];
               ctx.strokeStyle = col;
-              ctx.lineWidth = lvl.level === 0.618 || lvl.level === 0.5 ? 1.8 : 1.1;
+              ctx.lineWidth =
+                (lvl.level === 0.618 || lvl.level === 0.5 ? 1.8 : 1.1) +
+                (opts.selected ? 0.7 : 0);
               ctx.setLineDash(lvl.level > 1 ? [3, 3] : []);
               ctx.beginPath();
               ctx.moveTo(left, y);
@@ -320,11 +339,12 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
     ctx: CanvasRenderingContext2D,
     x: number,
     y: number,
+    color: string,
     selected?: boolean,
   ): void {
     ctx.save();
-    ctx.fillStyle = selected ? "#ffffff" : "#2962ff";
-    ctx.strokeStyle = "#2962ff";
+    ctx.fillStyle = selected ? "#ffffff" : color;
+    ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(x, y, selected ? 4.5 : 3, 0, Math.PI * 2);

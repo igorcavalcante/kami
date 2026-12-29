@@ -559,8 +559,8 @@ textarea {
 .drawing-context-menu {
   position: absolute;
   z-index: 40;
-  min-width: 200px;
-  max-width: 260px;
+  min-width: 224px;
+  max-width: 264px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -602,6 +602,55 @@ textarea {
   font-size: 11px;
   color: var(--text-secondary);
   flex-shrink: 0;
+}
+
+.drawing-color-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 6px;
+}
+
+.drawing-color-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+}
+
+.drawing-color-palette {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.drawing-color-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.drawing-color-swatch:hover {
+  transform: scale(1.14);
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.drawing-color-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--bg-panel), 0 0 0 3.5px var(--text-primary);
+}
+
+.drawing-context-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 2px 0;
 }
 
 .drawing-context-item {

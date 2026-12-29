@@ -44,14 +44,20 @@ import type {
   SnapshotDirection,
 } from "../../types/kami";
 import {
+  DRAWING_THEME_COLORS,
+  FIB_MULTICOLOR_VALUE,
   formatBrl,
   formatCompactVolume,
   formatDrawingToolLabel,
+  hexToRgba,
   requiredPointsForTool,
   snapPriceToOhlc,
 } from "./geometry";
 import { DrawingOverlayPrimitive } from "./primitives/DrawingOverlayPrimitive";
 import { VolumeProfilePrimitive } from "./primitives/VolumeProfilePrimitive";
+
+const MULTICOLOR_SWATCH_BG =
+  "conic-gradient(#ef5350, #f59e0b, #26a69a, #2962ff, #ab47bc, #ef5350)";
 
 const PERIODS: Array<{ value: ChartPeriod; label: string }> = [
   { value: "1D", label: "1D" },
@@ -526,7 +532,7 @@ export const ChartWorkspace: React.FC = () => {
           currentTool === "HLINE"
             ? "#f59e0b"
             : currentTool === "FIB_RETRACE"
-              ? "#2962ff"
+              ? FIB_MULTICOLOR_VALUE
               : "#42a5f5";
         kamiApi
           .saveDrawing({
@@ -539,7 +545,7 @@ export const ChartWorkspace: React.FC = () => {
               color: defaultColor,
               line_width: 2,
               line_style: "solid",
-              fill_color: "rgba(41, 98, 255, 0.12)",
+              fill_color: hexToRgba(defaultColor, 0.14),
               show_labels: true,
               show_extensions: false,
             },
@@ -690,6 +696,50 @@ export const ChartWorkspace: React.FC = () => {
     }
   };
 
+  const handleUpdateDrawingColor = async (
+    drawing: ChartDrawing,
+    nextColor: string,
+  ) => {
+    if (drawing.style.color.toLowerCase() === nextColor.toLowerCase()) return;
+    const nextStyle = {
+      ...drawing.style,
+      color: nextColor,
+      fill_color: hexToRgba(nextColor, 0.14),
+    };
+    const optimistic: ChartDrawing = { ...drawing, style: nextStyle };
+    setDrawings((prev) => prev.map((d) => (d.id === drawing.id ? optimistic : d)));
+    setContextMenu((prev) =>
+      prev && prev.drawing.id === drawing.id
+        ? { ...prev, drawing: optimistic }
+        : prev,
+    );
+
+    try {
+      const saved = await kamiApi.saveDrawing({
+        id: drawing.id,
+        asset_id: drawing.asset_id,
+        period: drawing.period,
+        snapshot_id: drawing.snapshot_id,
+        tool_type: drawing.tool_type,
+        points: drawing.points,
+        style: nextStyle,
+        label: drawing.label,
+        visible: drawing.visible,
+        locked: drawing.locked,
+      });
+      setDrawings((prev) => prev.map((d) => (d.id === saved.id ? saved : d)));
+      setContextMenu((prev) =>
+        prev && prev.drawing.id === saved.id ? { ...prev, drawing: saved } : prev,
+      );
+    } catch (err) {
+      setDrawings((prev) => prev.map((d) => (d.id === drawing.id ? drawing : d)));
+      setContextMenu((prev) =>
+        prev && prev.drawing.id === drawing.id ? { ...prev, drawing } : prev,
+      );
+      setErrorMessage(String(err));
+    }
+  };
+
   const handleCanvasContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     const wrapEl = canvasWrapRef.current;
     const chart = chartRef.current;
@@ -730,8 +780,8 @@ export const ChartWorkspace: React.FC = () => {
     }
 
     const wrapRect = wrapEl.getBoundingClientRect();
-    const menuWidth = 220;
-    const menuHeight = 84;
+    const menuWidth = 240;
+    const menuHeight = 136;
     const rawX = e.clientX - wrapRect.left;
     const rawY = e.clientY - wrapRect.top;
     const x = Math.max(8, Math.min(rawX, wrapRect.width - menuWidth - 8));
@@ -992,7 +1042,12 @@ export const ChartWorkspace: React.FC = () => {
               <div className="drawing-context-header">
                 <span
                   className="drawing-context-dot"
-                  style={{ background: contextMenu.drawing.style.color || "#2962ff" }}
+                  style={{
+                    background:
+                      contextMenu.drawing.style.color === FIB_MULTICOLOR_VALUE
+                        ? MULTICOLOR_SWATCH_BG
+                        : contextMenu.drawing.style.color || "#2962ff",
+                  }}
                 />
                 <span className="drawing-context-title">
                   {formatDrawingToolLabel(contextMenu.drawing.tool_type)}
@@ -1003,6 +1058,49 @@ export const ChartWorkspace: React.FC = () => {
                   </span>
                 )}
               </div>
+              <div className="drawing-color-section">
+                <span className="drawing-color-label">Cor</span>
+                <div className="drawing-color-palette">
+                  {contextMenu.drawing.tool_type === "FIB_RETRACE" && (
+                    <button
+                      type="button"
+                      className={`drawing-color-swatch ${
+                        contextMenu.drawing.style.color === FIB_MULTICOLOR_VALUE
+                          ? "active"
+                          : ""
+                      }`}
+                      style={{ background: MULTICOLOR_SWATCH_BG }}
+                      title="Multicor (padrão Fibonacci)"
+                      aria-label="Cor Multicor"
+                      onClick={() =>
+                        handleUpdateDrawingColor(
+                          contextMenu.drawing,
+                          FIB_MULTICOLOR_VALUE,
+                        )
+                      }
+                    />
+                  )}
+                  {DRAWING_THEME_COLORS.map((c) => {
+                    const isActive =
+                      contextMenu.drawing.style.color.toLowerCase() ===
+                      c.value.toLowerCase();
+                    return (
+                      <button
+                        key={c.value}
+                        type="button"
+                        className={`drawing-color-swatch ${isActive ? "active" : ""}`}
+                        style={{ backgroundColor: c.value }}
+                        title={c.label}
+                        aria-label={`Cor ${c.label}`}
+                        onClick={() =>
+                          handleUpdateDrawingColor(contextMenu.drawing, c.value)
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="drawing-context-divider" />
               <button
                 type="button"
                 className="drawing-context-item danger"
@@ -1241,7 +1339,16 @@ export const ChartWorkspace: React.FC = () => {
               ) : (
                 drawings.map((d) => (
                   <div key={d.id} className="ind-row">
-                    <span>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <span
+                        className="drawing-context-dot"
+                        style={{
+                          background:
+                            d.style.color === FIB_MULTICOLOR_VALUE
+                              ? MULTICOLOR_SWATCH_BG
+                              : d.style.color || "#2962ff",
+                        }}
+                      />
                       <strong>{formatDrawingToolLabel(d.tool_type)}</strong>{" "}
                       <span style={{ color: "var(--text-secondary)" }}>
                         {d.points[0] ? `R$ ${d.points[0].price.toFixed(2)}` : ""}

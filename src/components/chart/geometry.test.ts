@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ChartDrawing, DrawingToolType } from "../../types/kami";
 import {
+  DRAWING_THEME_COLORS,
+  FIB_MULTICOLOR_VALUE,
   computeFibonacciPrices,
   distanceToSegment,
   findDrawingAtPoint,
   formatDrawingToolLabel,
+  getContrastTextColor,
+  hexToRgba,
   hitTestDrawing,
   requiredPointsForTool,
   snapPriceToOhlc,
@@ -187,5 +191,17 @@ describe("chart geometry helpers", () => {
       paneW,
     );
     expect(hitInZone?.drawing.id).toBe(10);
+  });
+
+  it("converts theme hex colors to rgba and picks readable contrast text", () => {
+    expect(DRAWING_THEME_COLORS.length).toBeGreaterThanOrEqual(8);
+    expect(hexToRgba("#26a69a", 0.14)).toBe("rgba(38, 166, 154, 0.14)");
+    expect(hexToRgba("#fff", 0.2)).toBe("rgba(255, 255, 255, 0.2)");
+    expect(hexToRgba(FIB_MULTICOLOR_VALUE, 0.12)).toBe("rgba(41, 98, 255, 0.12)");
+
+    expect(getContrastTextColor("#2962ff")).toBe("#ffffff");
+    expect(getContrastTextColor("#ef5350")).toBe("#ffffff");
+    expect(getContrastTextColor("#e5e9f0")).toBe("#0f131d");
+    expect(getContrastTextColor("#f59e0b")).toBe("#0f131d");
   });
 });

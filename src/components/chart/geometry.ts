@@ -3,6 +3,54 @@ import type { Candle, ChartDrawing, DrawingToolType } from "../../types/kami";
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] as const;
 export const FIB_EXTENSIONS = [1.272, 1.618] as const;
 
+export const FIB_MULTICOLOR_VALUE = "multi";
+
+export const DRAWING_THEME_COLORS = [
+  { value: "#2962ff", label: "Azul" },
+  { value: "#42a5f5", label: "Azul Claro" },
+  { value: "#26a69a", label: "Verde Alta" },
+  { value: "#f59e0b", label: "Âmbar" },
+  { value: "#ef5350", label: "Vermelho Baixa" },
+  { value: "#ab47bc", label: "Roxo" },
+  { value: "#9099ad", label: "Cinza" },
+  { value: "#e5e9f0", label: "Branco" },
+] as const;
+
+function parseHexRgb(hex: string): { r: number; g: number; b: number } | null {
+  const clean = hex.trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    return {
+      r: parseInt(clean[0] + clean[0], 16),
+      g: parseInt(clean[1] + clean[1], 16),
+      b: parseInt(clean[2] + clean[2], 16),
+    };
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return {
+      r: parseInt(clean.slice(0, 2), 16),
+      g: parseInt(clean.slice(2, 4), 16),
+      b: parseInt(clean.slice(4, 6), 16),
+    };
+  }
+  return null;
+}
+
+export function hexToRgba(hex: string, alpha = 0.14): string {
+  const rgb = parseHexRgb(hex);
+  const clampedAlpha = Math.max(0, Math.min(1, alpha));
+  if (!rgb) {
+    return `rgba(41, 98, 255, ${clampedAlpha})`;
+  }
+  return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${clampedAlpha})`;
+}
+
+export function getContrastTextColor(hex: string): "#0f131d" | "#ffffff" {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return "#ffffff";
+  const luminance = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
+  return luminance > 0.62 ? "#0f131d" : "#ffffff";
+}
+
 export const DRAWING_TOOL_LABELS: Record<DrawingToolType, string> = {
   HLINE: "Suporte / Resistência",
   HZONE: "Zona S/R",
