@@ -30,7 +30,11 @@ Todos os dados de carteira, lançamentos, desenhos técnicos, cenários e estudo
 ## Funcionalidades
 
 ### 1. Estação de Análise Gráfica (`Gráfico`)
-- **Séries Multi-Período:** visualização em `1D` (Diário), `1W` (Semanal), `1M` (Mensal), `1A` (Anual) e `Total`, com alternância instantânea entre série **Ajustada (`ADJ`)** por proventos/desdobramentos e série **Nominal (`NOM`)**.
+- **Vela (intervalo de cada candle):** `15m`, `1H`, `1D` (diária), `1S` (semanal) e `1M` (mensal). Velas intradiárias exibem horários no fuso da B3 (`America/Sao_Paulo`).
+- **Período (janela de tempo analisada):** `1D` (último pregão), `1S`, `1M`, `3M`, `1A`, `3A` e `Máx`, com troca instantânea da janela visível sem recarregar o gráfico.
+- **Compatibilidade Automática Vela × Período:** combinações inviáveis são ajustadas automaticamente com aviso na barra superior (ex.: `3M` sobre velas de `15m` muda a vela para `1H`, por causa do limite de 60 dias do Yahoo Finance para dados de 15 minutos).
+- **Sincronização Sob Demanda:** ao abrir uma vela ainda sem dados, o histórico é baixado automaticamente do Yahoo Finance (`15m`: até 60 dias; `1H`: até 2 anos; `1D`, `1S` e `1M`: histórico máximo). Ao escolher `3A` ou `Máx` com histórico diário curto, a série é expandida em segundo plano.
+- **Série Ajustada (`ADJ`) ou Nominal (`NOM`):** alternância instantânea entre a série ajustada por proventos/desdobramentos e a série nominal.
 - **Indicadores Técnicos Calculados Nativamente em Rust:**
   - **Médias Móveis:** `EMA` rápida (padrão 9), `EMA` lenta (padrão 21) e `SMA` longa (padrão 200).
   - **Volatilidade:** Bandas de Bollinger configuráveis (padrão 20 períodos, 2 desvios).
@@ -38,15 +42,16 @@ Todos os dados de carteira, lançamentos, desenhos técnicos, cenários e estudo
   - **Osciladores em Painéis Dedicados:** `IFR / RSI` (com linhas de referência 30/50/70) e `MACD` parametrizável (*Fast*, *Slow*, *Signal* + histograma colorido por inclinação).
   - **Presets Rápidos:** alternância com um clique entre perfis *Limpo*, *Tendência* e *Completo*, com persistência local das preferências.
 - **Detecção Automática de Padrões de Candle:** identificação em Rust de padrões de alta (*Bullish*), baixa (*Bearish*) e neutros (ex.: Martelo, Engolfo, Estrela Cadente, Doji, Marubozu), com filtro por viés e exibição no HUD ao passar o cursor.
-- **Ferramentas de Desenho Persistidas por Ativo/Período:**
+- **Ferramentas de Desenho Persistidas por Ativo/Vela:**
   - Suporte / Resistência horizontal (`HLINE`)
   - Zona de Suporte / Resistência (`HZONE`)
   - Linha de Tendência (`TRENDLINE`)
   - Raio com extensão à direita (`RAY`)
   - Canal Paralelo de 3 pontos com linha mediana (`CHANNEL`)
   - Retração de Fibonacci (`FIB_RETRACE` — `0%`, `23.6%`, `38.2%`, `50%`, `61.8%`, `78.6%`, `100%` e extensões)
-  - Linha Livre (`FREE_LINE`)
+  - Linha Livre (`FREE_LINE`), com legendas de preço nas extremidades e variação percentual cronológica no ponto médio
   - **Ímã OHLC (*Magnet*):** *snap* automático dos pontos de ancoragem nas máximas, mínimas, aberturas ou fechamentos das velas.
+  - **Menu de Contexto (botão direito):** sobre um desenho, permite trocar a cor (paleta do tema e opção *multicor* para Fibonacci) ou apagá-lo. A lista **Desenhos** na barra superior mostra e exclui os desenhos da vela atual.
 
 ### 2. Gestão de Carteira B3 & Watchlist (`Carteira`)
 - **Suporte Nativo a Tickers B3:** validação e normalização para `STOCK` (Ações), `FII` (Fundos Imobiliários), `ETF` e `BDR`, com sufixo `.SA` gerenciado automaticamente na integração com provedores externos.
@@ -65,7 +70,7 @@ Todos os dados de carteira, lançamentos, desenhos técnicos, cenários e estudo
 
 ### 4. Estudos Salvos & Revisão de Assertividade (`Estudos`)
 - **Snapshots Imutáveis de Tese:** salva o contexto completo de uma operação/estudo — título, tese textual, direção esperada (`Alta`, `Baixa`, `Neutro`), preço de referência, alvo, stop, cópia congelada dos desenhos técnicos do momento e captura visual em **PNG**.
-- **Sobreposição Histórica no Gráfico Atual:** projeta as linhas e níveis (`ESTUDO REF`, `ALVO`, `STOP`) de um estudo antigo diretamente sobre os candles atuais para inspecionar visualmente como o preço reagiu após a análise.
+- **Sobreposição Histórica no Gráfico Atual:** projeta as linhas e níveis (`ESTUDO REF`, `ALVO`, `STOP`) de um estudo antigo diretamente sobre os candles atuais para inspecionar visualmente como o preço reagiu após a análise, restaurando a vela e o período em que o estudo foi salvo.
 - **Métricas de Avaliação (*Backtesting* Discrecionário):** cálculo automático da variação desde o estudo, **MFE** (*Maximum Favorable Excursion* — melhor excursão a favor), **MAE** (*Maximum Adverse Excursion* — pior excursão contra) e estatísticas globais de taxa de acerto (*Win Rate* entre estudos encerrados como `HIT` vs. `INVALIDATED`).
 
 ---
@@ -127,6 +132,7 @@ kami/
 ├── LICENSE                         # Licença GNU GPL v3.0 (GPL-3.0-or-later)
 ├── NOTICE                          # Avisos legais e atribuições obrigatórias de terceiros
 ├── THIRD_PARTY_LICENSES.md         # Textos completos das licenças de dependências
+├── AGENTS.md                       # Guia de contexto e convenções para agentes de IA
 ├── Makefile                        # Atalhos de desenvolvimento, testes, lint e build
 ├── package.json                    # Manifesto frontend e scripts Vite / Vitest / Tauri
 ├── src/                            # Frontend React + TypeScript
@@ -143,8 +149,9 @@ kami/
 └── src-tauri/                      # Backend Rust + Configuração Tauri v2
     ├── Cargo.toml                  # Dependências Rust e metadados do pacote
     ├── tauri.conf.json             # Configuração da janela desktop e empacotamento
-    ├── migrations/
-    │   └── 0001_initial_schema.sql # Schema relacional SQLite (embutido no binário)
+    ├── migrations/                 # Migrações SQLite versionadas (embutidas no binário)
+    │   ├── 0001_initial_schema.sql # Schema relacional inicial
+    │   └── 0002_candle_intervals.sql # Velas intradiárias (15m/1h) e migração de dados legados
     └── src/
         ├── main.rs                 # Ponto de entrada do executável desktop
         ├── lib.rs                  # Composition Root e testes de integração hexagonais
