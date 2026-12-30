@@ -31,7 +31,7 @@ Todos os dados de carteira, lançamentos, desenhos técnicos, cenários e estudo
 
 ### 1. Estação de Análise Gráfica (`Gráfico`)
 - **Vela (intervalo de cada candle):** `15m`, `1H`, `1D` (diária), `1S` (semanal) e `1M` (mensal). Velas intradiárias exibem horários no fuso da B3 (`America/Sao_Paulo`).
-- **Período (janela de tempo analisada):** `1D` (último pregão), `1S`, `1M`, `3M`, `1A`, `3A` e `Máx`, com troca instantânea da janela visível sem recarregar o gráfico.
+- **Período (janela de tempo analisada):** `1D` (último pregão), `1S`, `1M`, `3M`, `1A`, `3A` e `Máx`, com troca instantânea da janela visível sem recarregar o gráfico. A cada troca de período (ou ao clicar no botão **Resetar Zoom** ao lado dos períodos), o gráfico reenquadra automaticamente os eixos de tempo e de preço em todos os painéis para exibir 100% do período selecionado.
 - **Compatibilidade Automática Vela × Período:** combinações inviáveis são ajustadas automaticamente com aviso na barra superior (ex.: `3M` sobre velas de `15m` muda a vela para `1H`, por causa do limite de 60 dias do Yahoo Finance para dados de 15 minutos).
 - **Sincronização Sob Demanda:** ao abrir uma vela ainda sem dados, o histórico é baixado automaticamente do Yahoo Finance (`15m`: até 60 dias; `1H`: até 2 anos; `1D`, `1S` e `1M`: histórico máximo). Ao escolher `3A` ou `Máx` com histórico diário curto, a série é expandida em segundo plano.
 - **Série Ajustada (`ADJ`) ou Nominal (`NOM`):** alternância instantânea entre a série ajustada por proventos/desdobramentos e a série nominal.

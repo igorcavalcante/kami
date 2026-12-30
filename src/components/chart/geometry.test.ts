@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { useKamiStore } from "../../store/useKamiStore";
 import type { ChartDrawing, DrawingToolType } from "../../types/kami";
 import {
   CHART_RANGE_OPTIONS,
@@ -7,11 +8,13 @@ import {
   computeFibonacciPrices,
   computeFreeLineEndpointBadgeRects,
   computeFreeLinePctDiff,
+  computeMinBarSpacing,
   computeVisibleLogicalRange,
   distanceToSegment,
   estimateFreeLineBadgeWidth,
   findDrawingAtPoint,
   formatCandleIntervalLabel,
+  formatChartRangeLabel,
   formatDrawingToolLabel,
   formatFreeLinePrice,
   formatPct,
@@ -418,5 +421,63 @@ describe("chart geometry helpers", () => {
     const r3m = computeVisibleLogicalRange(daily, "3M");
     expect(r3m).not.toBeNull();
     expect(r3m?.from).toBeCloseTo(106.5);
+  });
+
+  it("formats chart range labels and scales minBarSpacing to fit long periods without clamping", () => {
+    expect(formatChartRangeLabel("1W")).toBe("1S");
+    expect(formatChartRangeLabel("1A")).toBe("1A");
+    expect(formatChartRangeLabel("MAX")).toBe("Máx");
+
+    // Casos degenerados ou séries curtas preservam o padrão 0.5px do lightweight-charts
+    expect(computeMinBarSpacing(0, 900)).toBe(0.5);
+    expect(computeMinBarSpacing(120, 900)).toBe(0.5);
+
+    // Série intradiária de 1H em 1A (~1.900 candles em container de 900px) reduz abaixo de 0.5px
+    const hourly1y = computeMinBarSpacing(1900, 900);
+    expect(hourly1y).toBeLessThan(0.5);
+    expect(hourly1y * 1900).toBeLessThanOrEqual(810);
+
+    // Série diária Máx de 26 anos (~6.500 candles em container de 900px) cabe inteira na área útil
+    const dailyMax = computeMinBarSpacing(6500, 900);
+    expect(dailyMax).toBeLessThan(0.15);
+    expect(dailyMax).toBeGreaterThanOrEqual(0.01);
+    expect(dailyMax * 6500).toBeLessThanOrEqual(810);
+
+    // Fallback seguro quando largura ainda é 0/NaN e piso mínimo 0.01
+    expect(computeMinBarSpacing(6500, 0)).toBeLessThan(0.15);
+    expect(computeMinBarSpacing(500_000, 600)).toBe(0.01);
+  });
+
+  it("increments zoomResetNonce on every period change, active period re-click, and explicit zoom reset", () => {
+    useKamiStore.setState({
+      candleInterval: "1d",
+      chartRange: "1A",
+      zoomResetNonce: 0,
+    });
+
+    // Troca de período compatível (1A -> 3M)
+    useKamiStore.getState().setChartRange("3M");
+    expect(useKamiStore.getState().chartRange).toBe("3M");
+    expect(useKamiStore.getState().zoomResetNonce).toBe(1);
+
+    // Reclicar no mesmo período ativo (3M -> 3M) ainda força reset de zoom
+    useKamiStore.getState().setChartRange("3M");
+    expect(useKamiStore.getState().zoomResetNonce).toBe(2);
+
+    // Troca de período com adaptação automática de vela (3M/1d -> 1D/15m)
+    useKamiStore.getState().setChartRange("1D");
+    expect(useKamiStore.getState().candleInterval).toBe("15m");
+    expect(useKamiStore.getState().chartRange).toBe("1D");
+    expect(useKamiStore.getState().zoomResetNonce).toBe(3);
+
+    // Botão explícito "Resetar Zoom"
+    useKamiStore.getState().requestZoomReset();
+    expect(useKamiStore.getState().zoomResetNonce).toBe(4);
+
+    // Restauração direta de timeframe (ex.: sobreposição de estudo salvo)
+    useKamiStore.getState().setTimeframeDirect("1d", "MAX");
+    expect(useKamiStore.getState().candleInterval).toBe("1d");
+    expect(useKamiStore.getState().chartRange).toBe("MAX");
+    expect(useKamiStore.getState().zoomResetNonce).toBe(5);
   });
 });

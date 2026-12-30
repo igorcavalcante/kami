@@ -410,6 +410,26 @@ textarea {
   color: #fff;
 }
 
+.period-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 2px;
+  border-color: var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.period-reset-btn:hover:not(:disabled) {
+  border-color: rgba(41, 98, 255, 0.55);
+  background: var(--bg-hover);
+}
+
+.period-reset-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .chart-stage {
   display: grid;
   grid-template-columns: 44px 1fr;

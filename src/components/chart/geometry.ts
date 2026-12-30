@@ -103,6 +103,11 @@ export function formatCandleIntervalLabel(interval: CandleInterval): string {
   return found ? found.label : interval;
 }
 
+export function formatChartRangeLabel(range: ChartRange): string {
+  const found = CHART_RANGE_OPTIONS.find((o) => o.value === range);
+  return found ? found.label : range;
+}
+
 export function isIntradayInterval(interval: CandleInterval): boolean {
   return interval === "15m" || interval === "1h";
 }
@@ -288,6 +293,23 @@ export function computeVisibleLogicalRange(
   const visibleBars = n - startIdx;
   const rightPad = Math.min(6, Math.max(2, Math.round(visibleBars * 0.04)));
   return { from: Math.max(-0.5, startIdx - 0.5), to: n - 1 + rightPad };
+}
+
+/**
+ * Calcula o `minBarSpacing` do eixo de tempo para permitir enquadrar 100% da série
+ * em períodos longos (ex.: Máx com 6.500+ velas diárias ou 1A em velas de 1H),
+ * mantendo o limite padrão (0.5px) em séries curtas.
+ */
+export function computeMinBarSpacing(
+  candleCount: number,
+  containerWidth: number,
+): number {
+  if (candleCount <= 0) return 0.5;
+  const safeWidth =
+    Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : 800;
+  const effectiveWidth = Math.max(160, safeWidth - 90);
+  const fitAllSpacing = (effectiveWidth / (candleCount + 16)) * 0.85;
+  return Math.max(0.01, Math.min(0.5, fitAllSpacing));
 }
 
 export function requiredPointsForTool(tool: DrawingToolType): number {

@@ -97,6 +97,7 @@ interface KamiState {
   selectedAssetId: number | null;
   candleInterval: CandleInterval;
   chartRange: ChartRange;
+  zoomResetNonce: number;
   adjusted: boolean;
   activeTool: DrawingToolType | "CURSOR";
   magnetEnabled: boolean;
@@ -112,6 +113,7 @@ interface KamiState {
   setCandleInterval: (interval: CandleInterval) => void;
   setChartRange: (range: ChartRange) => void;
   setTimeframeDirect: (interval: CandleInterval, range?: ChartRange) => void;
+  requestZoomReset: () => void;
   setAdjusted: (adjusted: boolean) => void;
   setActiveTool: (tool: DrawingToolType | "CURSOR") => void;
   toggleMagnet: () => void;
@@ -130,6 +132,7 @@ export const useKamiStore = create<KamiState>((set, get) => ({
   selectedAssetId: null,
   candleInterval: "1d",
   chartRange: "1A",
+  zoomResetNonce: 0,
   adjusted: true,
   activeTool: "CURSOR",
   magnetEnabled: true,
@@ -149,6 +152,7 @@ export const useKamiStore = create<KamiState>((set, get) => ({
       return {
         candleInterval: resolved.interval,
         chartRange: resolved.range,
+        zoomResetNonce: s.zoomResetNonce + 1,
         ...(resolved.notice ? { syncMessage: resolved.notice } : {}),
       };
     }),
@@ -158,6 +162,7 @@ export const useKamiStore = create<KamiState>((set, get) => ({
       return {
         candleInterval: resolved.interval,
         chartRange: resolved.range,
+        zoomResetNonce: s.zoomResetNonce + 1,
         ...(resolved.notice ? { syncMessage: resolved.notice } : {}),
       };
     }),
@@ -169,8 +174,11 @@ export const useKamiStore = create<KamiState>((set, get) => ({
       return {
         candleInterval,
         chartRange: range ?? resolved.range,
+        zoomResetNonce: s.zoomResetNonce + 1,
       };
     }),
+  requestZoomReset: () =>
+    set((s) => ({ zoomResetNonce: s.zoomResetNonce + 1 })),
   setAdjusted: (adjusted) => set({ adjusted }),
   setActiveTool: (activeTool) => set({ activeTool }),
   toggleMagnet: () => set((s) => ({ magnetEnabled: !s.magnetEnabled })),

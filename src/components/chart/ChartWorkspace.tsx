@@ -27,6 +27,7 @@ import {
   MousePointer2,
   MoveUpRight,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   Square,
   Trash2,
@@ -42,6 +43,7 @@ import type {
   CandlePatternHit,
   ChartDrawing,
   ChartPayload,
+  ChartRange,
   DrawingToolType,
   IndicatorVisibility,
   SnapshotDirection,
@@ -53,9 +55,11 @@ import {
   CHART_RANGE_OPTIONS,
   DRAWING_THEME_COLORS,
   FIB_MULTICOLOR_VALUE,
+  computeMinBarSpacing,
   computeVisibleLogicalRange,
   formatBrl,
   formatCandleIntervalLabel,
+  formatChartRangeLabel,
   formatCompactVolume,
   formatDrawingToolLabel,
   hexToRgba,
@@ -105,6 +109,31 @@ function formatB3CrosshairTime(time: Time): string {
   return B3_CROSSHAIR_FMT.format(new Date(time * 1000));
 }
 
+function applyPeriodZoom(
+  chart: IChartApi,
+  candles: readonly Pick<Candle, "timestamp">[],
+  range: ChartRange,
+  containerWidth: number,
+): void {
+  if (candles.length === 0) return;
+  chart.applyOptions({
+    timeScale: {
+      minBarSpacing: computeMinBarSpacing(candles.length, containerWidth),
+    },
+  });
+  for (const pane of chart.panes()) {
+    for (const series of pane.getSeries()) {
+      series.priceScale().setAutoScale(true);
+    }
+  }
+  const logical = computeVisibleLogicalRange(candles, range);
+  if (logical) {
+    chart.timeScale().setVisibleLogicalRange(logical);
+  } else {
+    chart.timeScale().fitContent();
+  }
+}
+
 const TOOL_BUTTONS: Array<{
   tool: DrawingToolType | "CURSOR";
   label: string;
@@ -126,6 +155,7 @@ export const ChartWorkspace: React.FC = () => {
     portfolio,
     candleInterval,
     chartRange,
+    zoomResetNonce,
     adjusted,
     activeTool,
     magnetEnabled,
@@ -134,6 +164,7 @@ export const ChartWorkspace: React.FC = () => {
     overlaySnapshot,
     setCandleInterval,
     setChartRange,
+    requestZoomReset,
     setAdjusted,
     setActiveTool,
     toggleMagnet,
@@ -336,6 +367,7 @@ export const ChartWorkspace: React.FC = () => {
         timeVisible: intraday,
         secondsVisible: false,
         rightOffset: 6,
+        minBarSpacing: computeMinBarSpacing(payload.candles.length, el.clientWidth),
         ...(intraday ? { tickMarkFormatter: formatB3TickMark } : {}),
       },
       width: el.clientWidth,
@@ -589,15 +621,12 @@ export const ChartWorkspace: React.FC = () => {
     }
 
     // Aplica janela inicial correspondente ao Período Analisado atual
-    const initialLogical = computeVisibleLogicalRange(
+    applyPeriodZoom(
+      chart,
       payload.candles,
       chartRangeRef.current,
+      el.clientWidth,
     );
-    if (initialLogical) {
-      chart.timeScale().setVisibleLogicalRange(initialLogical);
-    } else {
-      chart.timeScale().fitContent();
-    }
 
     // Volume Profile dinâmico por range visível
     let vpTimer: number | null = null;
@@ -747,6 +776,12 @@ export const ChartWorkspace: React.FC = () => {
         chart.applyOptions({
           width: entry.contentRect.width,
           height: entry.contentRect.height,
+          timeScale: {
+            minBarSpacing: computeMinBarSpacing(
+              payload.candles.length,
+              entry.contentRect.width,
+            ),
+          },
         });
       }
     });
@@ -801,18 +836,18 @@ export const ChartWorkspace: React.FC = () => {
     };
   }, [contextMenu]);
 
-  // Atualiza janela visível instantaneamente ao trocar apenas o Período Analisado
+  // Reseta o zoom (horizontal e vertical) para mostrar 100% do Período Analisado
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !payload || payload.candles.length === 0) return;
-    const logical = computeVisibleLogicalRange(payload.candles, chartRange);
-    if (logical) {
-      chart.timeScale().setVisibleLogicalRange(logical);
-    } else {
-      chart.timeScale().fitContent();
-    }
+    applyPeriodZoom(
+      chart,
+      payload.candles,
+      chartRange,
+      containerRef.current?.clientWidth ?? 800,
+    );
     setContextMenu(null);
-  }, [chartRange, payload]);
+  }, [chartRange, zoomResetNonce, payload]);
 
   const handleSyncAsset = async () => {
     if (!selectedAssetId) return;
@@ -1155,6 +1190,17 @@ export const ChartWorkspace: React.FC = () => {
               {opt.label}
             </button>
           ))}
+          <button
+            type="button"
+            className="period-btn period-reset-btn"
+            onClick={requestZoomReset}
+            disabled={!payload || payload.candles.length === 0}
+            title={`Resetar zoom para o total do período (${formatChartRangeLabel(chartRange)})`}
+            aria-label="Resetar zoom para o total do período"
+          >
+            <RotateCcw size={13} />
+            <span>Resetar Zoom</span>
+          </button>
           <div className="divider-v" />
           <button
             className={`period-btn ${adjusted ? "active" : ""}`}
