@@ -92,6 +92,7 @@ export const CHART_RANGE_OPTIONS: ReadonlyArray<{
   { value: "1D", label: "1D", title: "Período analisado: 1 dia (último pregão)" },
   { value: "1W", label: "1S", title: "Período analisado: 1 semana" },
   { value: "1M", label: "1M", title: "Período analisado: 1 mês" },
+  { value: "3M", label: "3M", title: "Período analisado: 3 meses" },
   { value: "1A", label: "1A", title: "Período analisado: 1 ano" },
   { value: "3A", label: "3A", title: "Período analisado: 3 anos" },
   { value: "MAX", label: "Máx", title: "Período analisado: histórico máximo" },
@@ -122,6 +123,8 @@ export function isIntervalRangeCompatible(
         interval === "1d" ||
         interval === "1wk"
       );
+    case "3M":
+      return interval === "1h" || interval === "1d" || interval === "1wk";
     case "1A":
       return (
         interval === "1h" ||
@@ -161,6 +164,20 @@ export function resolveRangeChange(
         range: nextRange,
         notice: "Vela ajustada para 1D para visualizar o período de 1 Mês.",
       };
+    case "3M":
+      return currentInterval === "15m"
+        ? {
+            interval: "1h",
+            range: nextRange,
+            notice:
+              "Vela ajustada para 1H (limite de 60 dias do Yahoo para 15m).",
+          }
+        : {
+            interval: "1d",
+            range: nextRange,
+            notice:
+              "Vela ajustada para 1D para visualizar o período de 3 Meses.",
+          };
     case "1A":
       return {
         interval: "1h",
@@ -256,9 +273,11 @@ export function computeVisibleLogicalRange(
       ? 7 * DAY_SEC
       : range === "1M"
         ? 31 * DAY_SEC
-        : range === "1A"
-          ? 366 * DAY_SEC
-          : 3 * 365 * DAY_SEC + DAY_SEC;
+        : range === "3M"
+          ? 92 * DAY_SEC
+          : range === "1A"
+            ? 366 * DAY_SEC
+            : 3 * 365 * DAY_SEC + DAY_SEC;
 
   const cutoff = lastTs - windowSeconds;
   let startIdx = candles.findIndex((c) => c.timestamp >= cutoff);

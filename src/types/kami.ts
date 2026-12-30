@@ -1,7 +1,7 @@
 export type AssetType = "STOCK" | "FII" | "ETF" | "BDR";
 export type TransactionType = "BASELINE" | "BUY" | "SELL";
 export type CandleInterval = "15m" | "1h" | "1d" | "1wk" | "1mo";
-export type ChartRange = "1D" | "1W" | "1M" | "1A" | "3A" | "MAX";
+export type ChartRange = "1D" | "1W" | "1M" | "3M" | "1A" | "3A" | "MAX";
 export type CorporateEventType =
   | "DIVIDEND"
   | "JCP"

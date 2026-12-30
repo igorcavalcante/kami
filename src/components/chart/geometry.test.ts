@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChartDrawing, DrawingToolType } from "../../types/kami";
 import {
+  CHART_RANGE_OPTIONS,
   DRAWING_THEME_COLORS,
   FIB_MULTICOLOR_VALUE,
   computeFibonacciPrices,
@@ -17,6 +18,7 @@ import {
   getContrastTextColor,
   hexToRgba,
   hitTestDrawing,
+  isIntervalRangeCompatible,
   resolveIntervalChange,
   resolveRangeChange,
   requiredPointsForTool,
@@ -325,6 +327,60 @@ describe("chart geometry helpers", () => {
       notice: null,
     });
 
+    // Período 3M: aparece entre 1M e 1A, compatível com 1h/1d/1wk e adapta 15m->1h, 1mo->1d
+    expect(CHART_RANGE_OPTIONS.map((o) => o.value)).toEqual([
+      "1D",
+      "1W",
+      "1M",
+      "3M",
+      "1A",
+      "3A",
+      "MAX",
+    ]);
+    expect(isIntervalRangeCompatible("15m", "3M")).toBe(false);
+    expect(isIntervalRangeCompatible("1h", "3M")).toBe(true);
+    expect(isIntervalRangeCompatible("1d", "3M")).toBe(true);
+    expect(isIntervalRangeCompatible("1wk", "3M")).toBe(true);
+    expect(isIntervalRangeCompatible("1mo", "3M")).toBe(false);
+
+    expect(resolveRangeChange("3M", "1d")).toEqual({
+      interval: "1d",
+      range: "3M",
+      notice: null,
+    });
+    expect(resolveRangeChange("3M", "1h")).toEqual({
+      interval: "1h",
+      range: "3M",
+      notice: null,
+    });
+    expect(resolveRangeChange("3M", "1wk")).toEqual({
+      interval: "1wk",
+      range: "3M",
+      notice: null,
+    });
+    const m15To3M = resolveRangeChange("3M", "15m");
+    expect(m15To3M.interval).toBe("1h");
+    expect(m15To3M.range).toBe("3M");
+    expect(m15To3M.notice).toBeTruthy();
+
+    const moTo3M = resolveRangeChange("3M", "1mo");
+    expect(moTo3M.interval).toBe("1d");
+    expect(moTo3M.range).toBe("3M");
+    expect(moTo3M.notice).toBeTruthy();
+
+    expect(resolveIntervalChange("1h", "3M")).toEqual({
+      interval: "1h",
+      range: "3M",
+      notice: null,
+    });
+    expect(resolveIntervalChange("1wk", "3M")).toEqual({
+      interval: "1wk",
+      range: "3M",
+      notice: null,
+    });
+    expect(resolveIntervalChange("15m", "3M").range).toBe("1W");
+    expect(resolveIntervalChange("1mo", "3M").range).toBe("MAX");
+
     // Período 3A/MAX sobre vela intradiária -> adapta vela para 1d
     expect(resolveRangeChange("3A", "1h").interval).toBe("1d");
     expect(resolveRangeChange("MAX", "15m").interval).toBe("1d");
@@ -352,5 +408,15 @@ describe("chart geometry helpers", () => {
 
     const rMax = computeVisibleLogicalRange(intraday, "MAX");
     expect(rMax?.from).toBe(-0.5);
+
+    // Série diária de 200 dias: janela de 3M recorta os últimos 92 dias corridos
+    const dailyStart = Date.UTC(2026, 0, 1, 18, 0, 0) / 1000;
+    const daily = Array.from({ length: 200 }, (_, i) => ({
+      timestamp: dailyStart + i * 86_400,
+    }));
+    // lastTs = dailyStart + 199 * 86_400; cutoff = dailyStart + (199 - 92) * 86_400 -> startIdx = 107 -> from = 106.5
+    const r3m = computeVisibleLogicalRange(daily, "3M");
+    expect(r3m).not.toBeNull();
+    expect(r3m?.from).toBeCloseTo(106.5);
   });
 });
