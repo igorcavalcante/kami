@@ -34,10 +34,12 @@ src/                                 Frontend
   types/kami.ts                      DTOs espelhados MANUALMENTE do Rust (manter em sincronia)
   styles/app.css                     Tema escuro único (variáveis CSS em :root)
   components/chart/
-    ChartWorkspace.tsx               Estação gráfica (~1600 linhas): toolbar, chart, desenhos, snapshots
+    ChartWorkspace.tsx               Estação gráfica (~1850 linhas): toolbar, chart, desenhos, snapshots, dump LLM
     geometry.ts                      Funções PURAS: opções de vela/período, compatibilidade, range visível,
-                                     Fibonacci, hit-test, formatação BRL/%. Único arquivo com testes no frontend
-    geometry.test.ts                 Vitest
+                                     Fibonacci, hit-test, formatação BRL/%
+    geometry.test.ts                 Vitest (geometria e hit-test)
+    analysisDump.ts                  Funções PURAS: geração do dump Markdown da análise gráfica para LLM
+    analysisDump.test.ts             Vitest (dump da análise e projeção de desenhos)
     primitives/DrawingOverlayPrimitive.ts  Render + hit-test das ferramentas de desenho (ISeriesPrimitive)
     primitives/VolumeProfilePrimitive.ts   Histograma VPVR/POC/VA
   components/portfolio/PortfolioView.tsx   Ativos, baseline, transações, eventos corporativos, sync geral
@@ -112,7 +114,7 @@ Componente → `useKamiStore` / `kamiApi.*` → `invoke("comando")` → `#[tauri
 **Novo indicador**: função pura em `domain/indicators/` (+ teste) → campo em `ChartPayload` e parâmetro em `IndicatorParams` (Rust e TS, incluindo `DEFAULT_INDICATOR_PARAMS`) → série no `ChartWorkspace` + chave em `IndicatorVisibility`/`CLEAN_INDICATOR_VIS` + checkbox no popover.
 
 ## 9. Testes
-- Frontend: apenas `src/components/chart/geometry.test.ts`. Coloque lógica testável em `geometry.ts` (funções puras), não no componente.
+- Frontend: `src/components/chart/geometry.test.ts` e `src/components/chart/analysisDump.test.ts`. Coloque lógica testável em módulos de funções puras (`geometry.ts`, `analysisDump.ts`), não no componente.
 - Rust: testes unitários em `domain/` (ticker, indicadores, position_engine, price_adjuster), `sqlite/mod.rs` (roundtrip + migração v1→v2 com `open_in_memory`) e integração hexagonal em `lib.rs` com `MockMarketDataPort`.
 - Rede/Yahoo nunca é usada em testes. Use mocks do `MarketDataPort`.
 

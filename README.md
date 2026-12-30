@@ -51,7 +51,8 @@ Todos os dados de carteira, lançamentos, desenhos técnicos, cenários e estudo
   - Retração de Fibonacci (`FIB_RETRACE` — `0%`, `23.6%`, `38.2%`, `50%`, `61.8%`, `78.6%`, `100%` e extensões)
   - Linha Livre (`FREE_LINE`), com legendas de preço nas extremidades e variação percentual cronológica no ponto médio
   - **Ímã OHLC (*Magnet*):** *snap* automático dos pontos de ancoragem nas máximas, mínimas, aberturas ou fechamentos das velas.
-  - **Menu de Contexto (botão direito):** sobre um desenho, permite trocar a cor (paleta do tema e opção *multicor* para Fibonacci) ou apagá-lo. A lista **Desenhos** na barra superior mostra e exclui os desenhos da vela atual.
+  - **Menu de Contexto (botão direito):** sobre um desenho, permite editar sua **anotação / rótulo** (exibida no gráfico e na lista de desenhos), trocar a cor (paleta do tema e opção *multicor* para Fibonacci) ou apagá-lo. A lista **Desenhos** na barra superior mostra e exclui os desenhos da vela atual.
+- **Dump da Análise para LLM (`Dump LLM`):** gera instantaneamente um documento Markdown estruturado e enxuto em tokens para colar em qualquer LLM, contendo contexto do ativo e da janela visível, estatísticas de preço/volume, leitura apenas dos indicadores ativos na tela, todos os desenhos técnicos traduzidos semanticamente (com níveis projetados na barra atual e anotações do usuário), estudo sobreposto (se houver), padrões/eventos na janela, tabela OHLCV dos últimos 30 candles e sua tese/pergunta opcional, com preview ao vivo e cópia em um clique para a área de transferência.
 
 ### 2. Gestão de Carteira B3 & Watchlist (`Carteira`)
 - **Suporte Nativo a Tickers B3:** validação e normalização para `STOCK` (Ações), `FII` (Fundos Imobiliários), `ETF` e `BDR`, com sufixo `.SA` gerenciado automaticamente na integração com provedores externos.

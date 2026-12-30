@@ -134,6 +134,18 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             ctx.moveTo(0, top + h);
             ctx.lineTo(mediaSize.width, top + h);
             ctx.stroke();
+            if (!opts.isDraft && d.style.show_labels !== false) {
+              this.drawAnnotationTag(
+                ctx,
+                8,
+                top + 4,
+                d.label,
+                strokeColor,
+                mediaSize.width,
+                mediaSize.height,
+                opts.isOverlay,
+              );
+            }
             break;
           }
 
@@ -150,6 +162,19 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             ctx.stroke();
             this.drawAnchor(ctx, x0, y0, strokeColor, opts.selected);
             this.drawAnchor(ctx, x1, y1, strokeColor, opts.selected);
+            if (!opts.isDraft && d.style.show_labels !== false) {
+              this.drawAnnotationTag(
+                ctx,
+                (x0 + x1) / 2,
+                (y0 + y1) / 2 - 22,
+                d.label,
+                strokeColor,
+                mediaSize.width,
+                mediaSize.height,
+                opts.isOverlay,
+                true,
+              );
+            }
             break;
           }
 
@@ -254,6 +279,19 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
                 });
               }
             }
+            if (!opts.isDraft && d.style.show_labels !== false) {
+              this.drawAnnotationTag(
+                ctx,
+                (x0 + x1) / 2,
+                (y0 + y1) / 2 - (opts.hovered ? 32 : 20),
+                d.label,
+                strokeColor,
+                mediaSize.width,
+                mediaSize.height,
+                opts.isOverlay,
+                true,
+              );
+            }
             break;
           }
 
@@ -275,6 +313,19 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             ctx.stroke();
             this.drawAnchor(ctx, x0, y0, strokeColor, opts.selected);
             this.drawAnchor(ctx, x1, y1, strokeColor, opts.selected);
+            if (!opts.isDraft && d.style.show_labels !== false) {
+              this.drawAnnotationTag(
+                ctx,
+                (x0 + x1) / 2,
+                (y0 + y1) / 2 - 22,
+                d.label,
+                strokeColor,
+                mediaSize.width,
+                mediaSize.height,
+                opts.isOverlay,
+                true,
+              );
+            }
             break;
           }
 
@@ -324,6 +375,23 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
             this.drawAnchor(ctx, x0, y0, strokeColor, opts.selected);
             this.drawAnchor(ctx, x1, y1, strokeColor, opts.selected);
             this.drawAnchor(ctx, x2, y2, strokeColor, opts.selected);
+            if (!opts.isDraft && d.style.show_labels !== false) {
+              const topMidY = Math.min(
+                (y0 + y1) / 2,
+                (y0 + dyOff + y1 + dyOff) / 2,
+              );
+              this.drawAnnotationTag(
+                ctx,
+                (x0 + x1) / 2,
+                topMidY - 22,
+                d.label,
+                strokeColor,
+                mediaSize.width,
+                mediaSize.height,
+                opts.isOverlay,
+                true,
+              );
+            }
             break;
           }
 
@@ -375,6 +443,23 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
               ctx.font = "10px monospace";
               ctx.fillText(`${lvl.label} (R$ ${lvl.price.toFixed(2)})`, left + 4, y - 3);
             });
+            if (!opts.isDraft && d.style.show_labels !== false && d.label?.trim()) {
+              const ys = levels
+                .map((l) => toY(l.price))
+                .filter((v): v is number => v !== null);
+              if (ys.length > 0) {
+                this.drawAnnotationTag(
+                  ctx,
+                  left + 4,
+                  Math.min(...ys) - 32,
+                  d.label,
+                  strokeColor,
+                  mediaSize.width,
+                  mediaSize.height,
+                  opts.isOverlay,
+                );
+              }
+            }
             break;
           }
         }
@@ -546,6 +631,38 @@ class DrawingOverlayRenderer implements IPrimitivePaneRenderer {
     ctx.fill();
     ctx.stroke();
     ctx.restore();
+  }
+
+  private drawAnnotationTag(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    rawLabel: string | null | undefined,
+    strokeColor: string,
+    paneWidth: number,
+    paneHeight: number,
+    isOverlay?: boolean,
+    centerHorizontally = false,
+  ): void {
+    const text = rawLabel?.trim();
+    if (!text) return;
+    const font = "600 10px Inter, -apple-system, sans-serif";
+    const width = this.measureBadgeWidth(ctx, text, font, 12);
+    const height = 16;
+    const leftX = centerHorizontally ? x - width / 2 : x;
+    const clampedX = Math.max(6, Math.min(leftX, Math.max(6, paneWidth - width - 6)));
+    const clampedY = Math.max(4, Math.min(y, Math.max(4, paneHeight - height - 4)));
+    this.drawPillBadge(
+      ctx,
+      { x: clampedX, y: clampedY, width, height },
+      text,
+      {
+        bgColor: "rgba(15, 19, 29, 0.90)",
+        borderColor: strokeColor,
+        textColor: isOverlay ? "#fde68a" : "#e5e9f0",
+        font,
+      },
+    );
   }
 }
 

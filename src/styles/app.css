@@ -569,8 +569,8 @@ textarea {
 .drawing-context-menu {
   position: absolute;
   z-index: 40;
-  min-width: 224px;
-  max-width: 264px;
+  min-width: 248px;
+  max-width: 276px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -612,6 +612,28 @@ textarea {
   font-size: 11px;
   color: var(--text-secondary);
   flex-shrink: 0;
+}
+
+.drawing-label-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 4px 6px 2px;
+}
+
+.drawing-label-input {
+  width: 100%;
+  background: var(--bg-root);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 12px;
+  outline: none;
+}
+
+.drawing-label-input:focus {
+  border-color: var(--accent);
 }
 
 .drawing-color-section {
@@ -975,4 +997,38 @@ th.num {
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg-root);
+}
+
+.dump-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dump-token-estimate {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.dump-preview {
+  width: 100%;
+  min-height: 340px;
+  max-height: 52vh;
+  resize: vertical;
+  background: var(--bg-root);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  outline: none;
+}
+
+.dump-preview:focus {
+  border-color: var(--accent);
 }

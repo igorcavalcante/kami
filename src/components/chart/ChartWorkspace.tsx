@@ -17,6 +17,9 @@ import {
 import {
   Activity,
   Camera,
+  Check,
+  Copy,
+  FileText,
   GitBranch,
   Layers,
   Magnet,
@@ -42,7 +45,9 @@ import type {
   DrawingToolType,
   IndicatorVisibility,
   SnapshotDirection,
+  VolumeProfileResult,
 } from "../../types/kami";
+import { buildChartAnalysisDump, type VisibleTimeWindow } from "./analysisDump";
 import {
   CANDLE_INTERVAL_OPTIONS,
   CHART_RANGE_OPTIONS,
@@ -151,6 +156,7 @@ export const ChartWorkspace: React.FC = () => {
   const autoSyncedKeysRef = useRef<Set<string>>(new Set());
 
   const [payload, setPayload] = useState<ChartPayload | null>(null);
+  const [volumeProfile, setVolumeProfile] = useState<VolumeProfileResult | null>(null);
   const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
   const [draftPoints, setDraftPoints] = useState<AnchorPoint[]>([]);
   const [contextMenu, setContextMenu] = useState<{
@@ -158,9 +164,15 @@ export const ChartWorkspace: React.FC = () => {
     x: number;
     y: number;
   } | null>(null);
+  const [labelDraft, setLabelDraft] = useState("");
   const [showIndMenu, setShowIndMenu] = useState(false);
   const [showDrawList, setShowDrawList] = useState(false);
   const [showSnapModal, setShowSnapModal] = useState(false);
+  const [showDumpModal, setShowDumpModal] = useState(false);
+  const [dumpPrompt, setDumpPrompt] = useState("");
+  const [dumpVisibleWindow, setDumpVisibleWindow] =
+    useState<VisibleTimeWindow | null>(null);
+  const [dumpCopied, setDumpCopied] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [loadingChart, setLoadingChart] = useState(false);
   const [hoveredCandle, setHoveredCandle] = useState<Candle | null>(null);
@@ -194,6 +206,7 @@ export const ChartWorkspace: React.FC = () => {
   useEffect(() => {
     if (!selectedAssetId) {
       setPayload(null);
+      setVolumeProfile(null);
       setDrawings([]);
       setContextMenu(null);
       return;
@@ -591,6 +604,7 @@ export const ChartWorkspace: React.FC = () => {
     const refreshVolumeProfile = () => {
       if (!indicatorVis.volumeProfile) {
         vpPrimitive.setProfile(null);
+        setVolumeProfile(null);
         return;
       }
       const vr = chart.timeScale().getVisibleRange();
@@ -606,7 +620,10 @@ export const ChartWorkspace: React.FC = () => {
           num_bins: 24,
           use_financial_volume: indicatorVis.financialVolume,
         })
-        .then((vp) => vpPrimitive.setProfile(vp))
+        .then((vp) => {
+          vpPrimitive.setProfile(vp);
+          setVolumeProfile(vp);
+        })
         .catch(() => {});
     };
 
@@ -757,6 +774,10 @@ export const ChartWorkspace: React.FC = () => {
     });
   }, [drawings, overlaySnapshot, contextMenu]);
 
+  useEffect(() => {
+    setLabelDraft(contextMenu?.drawing.label ?? "");
+  }, [contextMenu?.drawing.id, contextMenu?.drawing.label]);
+
   // Fecha o menu de contexto ao clicar fora, rolar o gráfico ou pressionar Esc
   useEffect(() => {
     if (!contextMenu) return;
@@ -874,6 +895,47 @@ export const ChartWorkspace: React.FC = () => {
     }
   };
 
+  const handleUpdateDrawingLabel = async (
+    drawing: ChartDrawing,
+    rawLabel: string,
+  ) => {
+    const normalized = rawLabel.trim() ? rawLabel.trim() : null;
+    if ((drawing.label ?? null) === normalized) return;
+
+    const optimistic: ChartDrawing = { ...drawing, label: normalized };
+    setDrawings((prev) => prev.map((d) => (d.id === drawing.id ? optimistic : d)));
+    setContextMenu((prev) =>
+      prev && prev.drawing.id === drawing.id
+        ? { ...prev, drawing: optimistic }
+        : prev,
+    );
+
+    try {
+      const saved = await kamiApi.saveDrawing({
+        id: drawing.id,
+        asset_id: drawing.asset_id,
+        interval: drawing.interval,
+        snapshot_id: drawing.snapshot_id,
+        tool_type: drawing.tool_type,
+        points: drawing.points,
+        style: drawing.style,
+        label: normalized,
+        visible: drawing.visible,
+        locked: drawing.locked,
+      });
+      setDrawings((prev) => prev.map((d) => (d.id === saved.id ? saved : d)));
+      setContextMenu((prev) =>
+        prev && prev.drawing.id === saved.id ? { ...prev, drawing: saved } : prev,
+      );
+    } catch (err) {
+      setDrawings((prev) => prev.map((d) => (d.id === drawing.id ? drawing : d)));
+      setContextMenu((prev) =>
+        prev && prev.drawing.id === drawing.id ? { ...prev, drawing } : prev,
+      );
+      setErrorMessage(String(err));
+    }
+  };
+
   const handleCanvasContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     const wrapEl = canvasWrapRef.current;
     const chart = chartRef.current;
@@ -914,8 +976,8 @@ export const ChartWorkspace: React.FC = () => {
     }
 
     const wrapRect = wrapEl.getBoundingClientRect();
-    const menuWidth = 240;
-    const menuHeight = 136;
+    const menuWidth = 264;
+    const menuHeight = 212;
     const rawX = e.clientX - wrapRect.left;
     const rawY = e.clientY - wrapRect.top;
     const x = Math.max(8, Math.min(rawX, wrapRect.width - menuWidth - 8));
@@ -966,6 +1028,77 @@ export const ChartWorkspace: React.FC = () => {
       await refreshPortfolio();
     } catch (err) {
       setErrorMessage(String(err));
+    }
+  };
+
+  const handleOpenDumpModal = () => {
+    const vr = chartRef.current?.timeScale().getVisibleRange();
+    if (vr && Number.isFinite(Number(vr.from)) && Number.isFinite(Number(vr.to))) {
+      setDumpVisibleWindow({ from: Number(vr.from), to: Number(vr.to) });
+    } else {
+      setDumpVisibleWindow(null);
+    }
+    setShowIndMenu(false);
+    setShowDrawList(false);
+    setContextMenu(null);
+    setDumpCopied(false);
+    setShowDumpModal(true);
+  };
+
+  const dumpResult = useMemo(() => {
+    if (!showDumpModal || !payload) return null;
+    return buildChartAnalysisDump({
+      payload,
+      assetType: activeAsset?.asset.asset_type ?? null,
+      sector: activeAsset?.asset.sector ?? null,
+      chartRange,
+      visibleTimeWindow: dumpVisibleWindow,
+      indicatorParams,
+      indicatorVis,
+      volumeProfile,
+      drawings,
+      overlaySnapshot,
+      userPrompt: dumpPrompt,
+    });
+  }, [
+    showDumpModal,
+    payload,
+    activeAsset,
+    chartRange,
+    dumpVisibleWindow,
+    indicatorParams,
+    indicatorVis,
+    volumeProfile,
+    drawings,
+    overlaySnapshot,
+    dumpPrompt,
+  ]);
+
+  const handleCopyDump = async () => {
+    if (!dumpResult) return;
+    try {
+      if (
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === "function"
+      ) {
+        await navigator.clipboard.writeText(dumpResult.markdown);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = dumpResult.markdown;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setDumpCopied(true);
+      setSyncMessage("Dump da análise copiado para a área de transferência.");
+      window.setTimeout(() => setDumpCopied(false), 2000);
+    } catch (err) {
+      setErrorMessage(
+        `Falha ao copiar para a área de transferência: ${String(err)}`,
+      );
     }
   };
 
@@ -1051,6 +1184,14 @@ export const ChartWorkspace: React.FC = () => {
             }}
           >
             <Layers size={14} /> Desenhos ({drawings.length})
+          </button>
+          <button
+            className="btn btn-sm"
+            onClick={handleOpenDumpModal}
+            disabled={!payload || payload.candles.length === 0}
+            title="Gerar dump completo da análise em Markdown para colar em uma LLM"
+          >
+            <FileText size={14} /> Dump LLM
           </button>
           <button
             className="btn btn-sm"
@@ -1214,6 +1355,27 @@ export const ChartWorkspace: React.FC = () => {
                     R$ {contextMenu.drawing.points[0].price.toFixed(2)}
                   </span>
                 )}
+              </div>
+              <div className="drawing-label-section">
+                <span className="drawing-color-label">Anotação / Rótulo</span>
+                <input
+                  type="text"
+                  className="drawing-label-input"
+                  maxLength={80}
+                  placeholder="Ex.: LTA primária, Zona de compra..."
+                  value={labelDraft}
+                  onChange={(e) => setLabelDraft(e.target.value)}
+                  onBlur={() =>
+                    handleUpdateDrawingLabel(contextMenu.drawing, labelDraft)
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleUpdateDrawingLabel(contextMenu.drawing, labelDraft);
+                      setContextMenu(null);
+                    }
+                  }}
+                />
               </div>
               <div className="drawing-color-section">
                 <span className="drawing-color-label">Cor</span>
@@ -1509,6 +1671,7 @@ export const ChartWorkspace: React.FC = () => {
                       <strong>{formatDrawingToolLabel(d.tool_type)}</strong>{" "}
                       <span style={{ color: "var(--text-secondary)" }}>
                         {d.points[0] ? `R$ ${d.points[0].price.toFixed(2)}` : ""}
+                        {d.label?.trim() ? ` · "${d.label.trim()}"` : ""}
                       </span>
                     </span>
                     <button
@@ -1605,6 +1768,80 @@ export const ChartWorkspace: React.FC = () => {
                 disabled={!snapTitle.trim()}
               >
                 Salvar Estudo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Dump da Análise para LLM */}
+      {showDumpModal && payload && dumpResult && (
+        <div className="modal-backdrop">
+          <div className="modal wide">
+            <div className="modal-header">
+              <h3>
+                Dump da Análise para LLM — {payload.ticker} (
+                {formatCandleIntervalLabel(candleInterval)} · {chartRange})
+              </h3>
+              <button
+                className="btn-icon"
+                onClick={() => setShowDumpModal(false)}
+                title="Fechar"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="field full">
+                <label>Sua Tese, Contexto ou Pergunta para a LLM (opcional)</label>
+                <textarea
+                  rows={2}
+                  placeholder="Ex.: Estou avaliando entrada no pullback da LTA com stop abaixo da zona de suporte. Avalie confluências e risco/retorno..."
+                  value={dumpPrompt}
+                  onChange={(e) => setDumpPrompt(e.target.value)}
+                />
+              </div>
+
+              <div className="dump-meta-bar">
+                <span className="badge">
+                  {dumpResult.summary.visibleCandlesCount} candles na janela (últimos{" "}
+                  {dumpResult.summary.exportedCandlesCount} na tabela)
+                </span>
+                <span className="badge">
+                  {dumpResult.summary.activeIndicatorsCount} indicador(es) ativo(s)
+                </span>
+                <span className="badge">
+                  {dumpResult.summary.visibleDrawingsCount} desenho(s) / anotação(ões)
+                </span>
+                {overlaySnapshot && (
+                  <span className="badge badge-blue">Estudo sobreposto incluído</span>
+                )}
+                <span className="dump-token-estimate">
+                  ~{dumpResult.summary.estimatedTokens.toLocaleString("pt-BR")} tokens
+                </span>
+              </div>
+
+              <textarea
+                readOnly
+                className="dump-preview"
+                value={dumpResult.markdown}
+                aria-label="Preview do dump em Markdown"
+              />
+            </div>
+            <div className="modal-footer">
+              <button className="btn" onClick={() => setShowDumpModal(false)}>
+                Fechar
+              </button>
+              <button className="btn btn-primary" onClick={handleCopyDump}>
+                {dumpCopied ? (
+                  <>
+                    <Check size={14} /> Copiado!
+                  </>
+                ) : (
+                  <>
+                    <Copy size={14} /> Copiar Markdown
+                  </>
+                )}
               </button>
             </div>
           </div>
